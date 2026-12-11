@@ -48,7 +48,7 @@ async function loadSample(page: Page, label: string) {
 async function confirmAndCheck(page: Page, waitMs = 0) {
   if (waitMs) await page.waitForTimeout(waitMs);
   await page.getByRole('button', { name: /점검하기/ }).click();
-  await page.getByRole('button', { name: '정렬 맵', exact: true }).waitFor();
+  await page.getByRole('button', { name: '성취기준 연결', exact: true }).waitFor();
 }
 
 async function main() {
@@ -72,7 +72,7 @@ async function main() {
     await confirmAndCheck(page, 800);
     await shot(page, '03-results');
 
-    await page.getByRole('button', { name: '정렬 맵', exact: true }).click();
+    await page.getByRole('button', { name: '성취기준 연결', exact: true }).click();
     await page.getByRole('heading', { name: /성취기준 \d+개/ }).waitFor();
     await shot(page, '05-alignment');
 

@@ -1,0 +1,15 @@
+{
+  "name": "맞물림 · 평가계획서 사전 점검",
+  "short_name": "맞물림",
+  "description": "중학교 평가계획서를 내기 전에 성취기준 원문과 학업성적관리 지침에 맞춰 틀린 곳을 찾아 고칩니다.",
+  "lang": "ko",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#ffffff",
+  "icons": [
+    { "src": "brand/mark-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "brand/mark-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

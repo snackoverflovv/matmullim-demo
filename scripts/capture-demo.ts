@@ -50,12 +50,12 @@ try {
   await shot(page, '2-confirm');
 
   await page.getByRole('button', { name: /점검하기/ }).click();
-  await page.getByRole('button', { name: '정렬 맵', exact: true }).waitFor();
+  await page.getByRole('button', { name: '성취기준 연결', exact: true }).waitFor();
   await box('result-title', page.locator('h1'));
   await box('result-counts', page.getByRole('button', { name: /^확인된 오류/ }).locator('xpath=..'));
   await box('result-detail', page.locator('article'));
   await box('result-fix', page.getByText('고치는 법').locator('xpath=..'));
-  await box('map-btn', page.getByRole('button', { name: '정렬 맵', exact: true }));
+  await box('map-btn', page.getByRole('button', { name: '성취기준 연결', exact: true }));
   await shot(page, '3-results');
 
   // 재점검(수정판): 연결을 지정하기 전 상태로 비교
@@ -74,7 +74,7 @@ try {
   await p2.goto(URL);
   await p2.getByRole('row', { name: /오류판/ }).getByRole('button').click();
   await p2.getByRole('button', { name: /점검하기/ }).click();
-  await p2.getByRole('button', { name: '정렬 맵', exact: true }).click();
+  await p2.getByRole('button', { name: '성취기준 연결', exact: true }).click();
   await p2.getByRole('heading', { name: /성취기준 \d+개/ }).waitFor();
   await box('link-select', p2.getByRole('combobox').last());
   await box('map-table', p2.locator('table'));

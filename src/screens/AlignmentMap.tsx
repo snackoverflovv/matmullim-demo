@@ -50,7 +50,41 @@ export default function AlignmentMap({ input, onToggle, onResults, lastLinked }:
         )}
       </div>
 
-      <div className="min-h-0 flex-1 pb-6">
+      {/* 좁은 화면: 성취기준마다 연결된 평가를 아래에 적는다 */}
+      <ul className="hidden overflow-hidden rounded-2xl bg-paper narrow:mb-6 narrow:block">
+        {rows.map((r) => (
+          <li key={r.code} className={`border-b border-line px-4 py-3.5 last:border-0 ${r.linked ? '' : 'shadow-[inset_3px_0_0_#5b6675]'}`}>
+            <p className="text-[15px] leading-[1.6]">
+              <b className={`mr-1.5 whitespace-nowrap font-bold ${r.inDb ? 'text-ink' : 'text-sev-red'}`}>{r.code}</b>
+              <span className="text-ink-2">{r.text}</span>
+            </p>
+            <ul className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
+              {r.cells.map((c) => {
+                const a = input.plan.find((x) => x.id === c.assessmentId)!;
+                const on = !!c.via;
+                const clickable = c.via === null || c.via === 'manual';
+                return (
+                  <li key={c.assessmentId}>
+                    <button
+                      type="button"
+                      disabled={!clickable}
+                      onClick={() => onToggle(r.code, c.assessmentId)}
+                      aria-pressed={on}
+                      className={`flex min-h-9 items-center gap-1.5 text-[14px] ${on ? 'font-bold text-ink' : 'text-ink-3'} ${clickable ? '' : 'cursor-default'}`}
+                    >
+                      {c.via ? <Mark via={c.via} /> : <span className="h-3.5 w-3.5 rounded-full border border-[#c5ccd4]" aria-hidden />}
+                      {a.name}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+            {!r.linked && <p className="mt-1 text-[13px] text-ink-2">연결할 평가를 눌러 지정하세요</p>}
+          </li>
+        ))}
+      </ul>
+
+      <div className="min-h-0 flex-1 pb-6 narrow:hidden">
         <Card className="max-h-full overflow-auto">
           {/* 좁은 화면: 평가 칸이 뭉개지지 않게 최소 폭을 두고 카드 안에서 옆으로 민다 */}
           <table

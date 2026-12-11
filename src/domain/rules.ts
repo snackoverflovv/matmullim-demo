@@ -567,7 +567,7 @@ function j6(input: CheckInput, cards: Card[], passed: PassedCheck[]) {
           text: '평가 요약표·세부기준에 적힌 성취기준 코드와 맞춰 본 결과입니다. 실제로 가르치거나 평가하지 않았다는 뜻은 아니며, 학기 중 다른 방법으로 확인할 수도 있습니다.',
         },
         actions: ['link', 'memo'],
-        fix: '정렬 맵에서 연결을 확인하세요. 평가할 성취기준이라면 평가 요소 표에 코드를 적으세요.',
+        fix: '성취기준 연결 화면에서 연결을 확인하세요. 평가할 성취기준이라면 평가 요소 표에 코드를 적으세요.',
       });
     } else if (rows.length) passed.push({ rule: 'J6', label: '성취기준–평가 연결', detail: `성취기준 ${rows.length}개 모두 평가와 연결` });
     return;
@@ -587,7 +587,7 @@ function j6(input: CheckInput, cards: Card[], passed: PassedCheck[]) {
         text: '문서에서 연결을 찾지 못했다는 뜻이며, 실제로 가르치거나 평가하지 않았다는 뜻은 아닙니다. 교육적 타당성은 자동으로 판정하지 않습니다.',
       },
       actions: ['link', 'memo'],
-      fix: '정렬 맵에서 이 성취기준을 다루는 평가 칸을 눌러 연결하거나, 평가 요소 표에 코드를 적으세요.',
+      fix: '성취기준 연결 화면에서 이 성취기준을 다루는 평가 칸을 눌러 연결하거나, 평가 요소 표에 코드를 적으세요.',
     });
   }
   if (rows.length && rows.every((r) => r.linked))

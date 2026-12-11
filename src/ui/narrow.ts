@@ -2,3 +2,17 @@
 export const NARROW_QUERY = 'screen and (max-width: 1023.98px)';
 
 export const isNarrow = () => typeof window !== 'undefined' && !!window.matchMedia?.(NARROW_QUERY).matches;
+
+import { useEffect, useState } from 'react';
+/** 좁은 화면인지 (창 크기가 바뀌면 다시 그린다) */
+export function useNarrow() {
+  const [v, setV] = useState(isNarrow);
+  useEffect(() => {
+    const m = window.matchMedia?.(NARROW_QUERY);
+    if (!m) return;
+    const on = () => setV(m.matches);
+    m.addEventListener('change', on);
+    return () => m.removeEventListener('change', on);
+  }, []);
+  return v;
+}

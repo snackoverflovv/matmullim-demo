@@ -2,12 +2,50 @@
 <html lang="ko">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>맞물림 — 교·수·평 정렬 사전 점검</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>맞물림 · 평가계획서 사전 점검</title>
+    <meta name="description" content="중학교 교수·학습 및 평가 운영 계획서를 내기 전에 성취기준 고시 원문과 경기 학업성적관리 지침에 맞춰 틀린 곳을 찾아 고칩니다. 파일은 브라우저 안에서만 읽어요." />
+    <meta name="theme-color" content="#ffffff" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="맞물림" />
+    <meta property="og:title" content="맞물림 · 평가계획서, 내기 전에 틀린 곳을 찾아 고칩니다" />
+    <meta property="og:description" content="성취기준 원문 1,466개와 경기 2026 학업성적관리 지침으로 점검하고, 짚은 칸을 바로 고칩니다." />
+    <meta property="og:image" content="https://jkzk1397.github.io/matmullim-demo/og.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
     <link rel="icon" type="image/png" href="/brand/favicon.png" />
+    <link rel="apple-touch-icon" href="/brand/mark-180.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <script>
+      // 포스터 QR(?try=)로 들어오면 예시 문서를 스크립트보다 먼저 받기 시작한다
+      (function () {
+        var m = { info: '정보_2학년_2학기_점검전.hwpx', all: '전과목_2학년_2학기.hwpx', cal: '전과목_2학년_2학기.hwpx' };
+        var k = (new URLSearchParams(location.search).get('try') || '').trim().toLowerCase();
+        if (!m[k]) return;
+        var l = document.createElement('link');
+        l.rel = 'preload';
+        l.as = 'fetch';
+        l.crossOrigin = 'anonymous';
+        l.href = new URL('samples/v2/' + m[k], location.href).href;
+        document.head.appendChild(l);
+      })();
+    </script>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <!-- 스크립트가 뜨기 전 첫 화면 -->
+      <div class="min-h-full bg-paper">
+        <div class="flex h-[52px] items-center gap-2 border-b border-line px-5">
+          <img src="/brand/mark-64.png" alt="" class="h-6 w-6" />
+          <span class="text-[18px] font-bold tracking-[-0.03em] text-brand-navy">맞물림</span>
+        </div>
+        <div class="px-5 pt-8">
+          <p class="text-[22px] font-bold leading-[1.42] tracking-[-0.02em] text-ink">평가계획서, 내기 전에<br />틀린 곳을 찾아 고칩니다</p>
+          <p class="mt-3 text-[15px] text-ink-2">불러오는 중…</p>
+        </div>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

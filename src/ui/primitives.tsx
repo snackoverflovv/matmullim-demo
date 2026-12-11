@@ -40,7 +40,7 @@ export function Button({ children, onClick, variant = 'secondary', disabled, cla
   }`;
   const v = {
     primary: 'bg-brand-navy text-white hover:bg-brand-navy-2',
-    secondary: 'bg-paper text-ink shadow-[inset_0_0_0_1px_#e3e7ed] hover:bg-canvas',
+    secondary: 'bg-paper text-ink shadow-[inset_0_0_0_1px_#e5e8eb] hover:bg-canvas',
     quiet: 'px-1 text-brand-blue hover:underline underline-offset-4',
   }[variant];
   return (

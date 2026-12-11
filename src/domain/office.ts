@@ -1,8 +1,8 @@
 // Word(.docx), Excel(.xlsx), 한컴·LibreOffice 등의 개방형 문서(.odt) 읽기.
 // 셋 다 zip 안의 XML이라 HWPX와 같은 방식으로 표를 2차원 배열(ParsedDocument)로 바꾼다.
 // 병합 규칙은 hwpx.ts와 같다: 병합 시작 칸에만 글자, 가려진 칸은 "", 병합 정보는 spans.
-import JSZip from 'jszip';
-import { DOMParser } from '@xmldom/xmldom';
+import { readZip } from './zipread';
+import { xmlParser } from './xml';
 import type { DocKind, ParsedDocument, ParsedTable, Span } from './types';
 
 type El = {
@@ -24,13 +24,14 @@ function* walk(e: El, stopAt?: string): Generator<El> {
   }
 }
 
-const parseXml = (xml: string) => new DOMParser().parseFromString(xml, 'text/xml').documentElement as unknown as El;
+let XP: Awaited<ReturnType<typeof xmlParser>> | null = null;
+const parseXml = (xml: string) => XP!.parseFromString(xml, 'text/xml').documentElement as unknown as El;
 
 export type OfficeKind = 'docx' | 'xlsx' | 'odt';
 
 /** zip 안의 파일 이름으로 형식을 가린다 (확장자보다 내용이 우선) */
 export async function zipKind(data: ArrayBuffer | Uint8Array): Promise<OfficeKind | 'hwpx' | null> {
-  const zip = await JSZip.loadAsync(data);
+  const zip = await readZip(data);
   const names = Object.keys(zip.files);
   if (names.some((n) => /^Contents\/section\d+\.xml$/i.test(n))) return 'hwpx';
   if (zip.file('word/document.xml')) return 'docx';
@@ -135,7 +136,8 @@ export function docxTables(body: El): { tbl: El; title: string }[] {
 }
 
 export async function parseDocx(data: ArrayBuffer | Uint8Array, fileName: string, doc: DocKind): Promise<ParsedDocument> {
-  const zip = await JSZip.loadAsync(data);
+  XP = await xmlParser();
+  const zip = await readZip(data);
   const xml = await zip.file('word/document.xml')?.async('string');
   if (!xml) throw new Error('word/document.xml이 없어요');
   const body = kids(parseXml(xml), 'body')[0];
@@ -231,7 +233,8 @@ function odfTable(tbl: El, title: string): ParsedTable {
 }
 
 export async function parseOdt(data: ArrayBuffer | Uint8Array, fileName: string, doc: DocKind): Promise<ParsedDocument> {
-  const zip = await JSZip.loadAsync(data);
+  XP = await xmlParser();
+  const zip = await readZip(data);
   const xml = await zip.file('content.xml')?.async('string');
   if (!xml) throw new Error('content.xml이 없어요');
   const body = kids(parseXml(xml), 'body')[0];
@@ -287,7 +290,8 @@ function relTarget(base: string, target: string): string {
 }
 
 export async function parseXlsx(data: ArrayBuffer | Uint8Array, fileName: string, doc: DocKind): Promise<ParsedDocument> {
-  const zip = await JSZip.loadAsync(data);
+  XP = await xmlParser();
+  const zip = await readZip(data);
   const read = async (n: string) => (await zip.file(n)?.async('string')) ?? '';
   const wb = parseXml(await read('xl/workbook.xml'));
   const rels = new Map<string, string>();

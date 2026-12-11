@@ -6,8 +6,10 @@ import { counts, PATCHABLE, resolvedCards, sectionLabel, type Review as R } from
 import { SEVERITY } from '../ui/helpers';
 import { isNarrow } from '../ui/narrow';
 import { Button, Dot, Icon } from '../ui/primitives';
-import { cellsOf, insertExample, insertPlace, isInsertCard, kindLabel } from './cardInfo';
+import { cellsOf, insertPlace, isInsertCard, kindLabel } from './cardInfo';
 import { locLabel } from './locLabel';
+import { cardPriority, Codes } from './Focus';
+import { BasisLine, Proof } from './Proof';
 
 export { locLabel };
 
@@ -21,13 +23,14 @@ type Props = {
   onDownload: () => void;
   onBack?: () => void;
   backLabel?: string;
+  onCompare: (code?: string) => void;
 };
 
 const ORDER: Severity[] = ['red', 'orange', 'gray', 'yellow'];
 const SEV_BG: Record<Severity, string> = {
   red: 'bg-[#fdecef]',
   orange: 'bg-[#fff1e8]',
-  gray: 'bg-[#f1f3f5]',
+  gray: 'bg-[#f2f4f6]',
   yellow: 'bg-[#fff8db]',
 };
 const SEV_RING: Record<Severity, string> = {
@@ -54,9 +57,12 @@ const readHint = () => {
   }
 };
 
-export default function Review({ review, onQuickFix, onEditCell, onMemo, onMap, onReport, onDownload, onBack, backLabel }: Props) {
+export default function Review({ review, onQuickFix, onEditCell, onMemo, onMap, onReport, onDownload, onBack, backLabel, onCompare }: Props) {
   const { result, doc, section, ex } = review;
-  const cards = useMemo(() => [...result.cards].sort((a, b) => ORDER.indexOf(a.severity) - ORDER.indexOf(b.severity)), [result.cards]);
+  // 번호는 처음 점검 때 정한 것을 끝까지 쓴다 (고쳐도 '3번'이 그대로 3번). 고친 뒤 새로 생긴 지적은 뒤에 붙는다
+  const firstNo = useMemo(() => new Map([...review.initial].sort((a, b) => cardPriority(a) - cardPriority(b)).map((c, i) => [c.key, i + 1])), [review.initial]);
+  const noOf = (c: Card) => firstNo.get(c.key) ?? firstNo.size + 1 + result.cards.filter((x) => !firstNo.has(x.key)).indexOf(c);
+  const cards = useMemo(() => [...result.cards].sort((a, b) => noOf(a) - noOf(b)), [result.cards, firstNo]); // eslint-disable-line react-hooks/exhaustive-deps
   const n = counts(review);
   const fixed = resolvedCards(review);
   const total = fixed.length + n.red + n.orange + n.gray;
@@ -70,6 +76,7 @@ export default function Review({ review, onQuickFix, onEditCell, onMemo, onMap, 
   const listRef = useRef<HTMLOListElement>(null);
   const tabsTop = useRef<HTMLDivElement>(null);
   const prevCounts = useRef(n);
+  const seenEdits = useRef(review.edits.length);
   const prevKeys = useRef(new Set(result.cards.map((c) => c.key)));
 
   useEffect(() => {
@@ -82,7 +89,9 @@ export default function Review({ review, onQuickFix, onEditCell, onMemo, onMap, 
     const before = prevKeys.current;
     prevCounts.current = n;
     prevKeys.current = new Set(result.cards.map((c) => c.key));
-    if (!review.edits.length) return;
+    // 이 화면에서 새로 고친 것만 알린다 (다른 화면에서 고치고 넘어온 것은 빼고)
+    if (review.edits.length <= seenEdits.current) return;
+    seenEdits.current = review.edits.length;
     const last = review.edits[review.edits.length - 1];
     const added = result.cards.filter((c) => !before.has(c.key) && c.severity !== 'yellow');
     const extra = added.length
@@ -95,7 +104,9 @@ export default function Review({ review, onQuickFix, onEditCell, onMemo, onMap, 
     return () => clearTimeout(t);
   }, [review.edits.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const numbered = cards.map((c, i) => ({ c, no: i + 1 }));
+  const numbered = cards.map((c) => ({ c, no: noOf(c) }));
+  /** 카드에서 '칸 직접 고치기'를 누르면 문서의 그 칸 편집을 연다 (키보드·터치에서 두 번 누르기 대신) */
+  const [editKey, setEditKey] = useState<string | null>(null);
   const byCell = new Map<string, { c: Card; no: number }[]>();
   for (const x of numbered)
     for (const l of cellsOf(x.c)) {
@@ -194,24 +205,26 @@ export default function Review({ review, onQuickFix, onEditCell, onMemo, onMap, 
                 ← {backLabel ?? '전체 현황'}
               </button>
             )}
-            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-brand-blue-50 text-brand-blue narrow:hidden">{Icon.doc('h-5 w-5')}</span>
             <div className="min-w-0 narrow:basis-full">
-              <div className="truncate text-key font-extrabold tracking-[-0.02em] text-ink narrow:line-clamp-2 narrow:whitespace-normal" title={title}>
+              <h1 className="truncate text-[20px] font-bold tracking-[-0.02em] text-ink narrow:line-clamp-2 narrow:whitespace-normal" title={title}>
                 {title}
-              </div>
-              <div className="mt-0.5 flex min-w-0 items-center gap-2 text-help text-ink-3 narrow:mt-1.5 narrow:flex-wrap narrow:gap-1.5">
-                <Chip>{sectionLabel(review)}</Chip>
-                {ctx?.curriculum && ctx.curriculum !== 'mixed' && <Chip tone="blue">{curriculumLabel(ctx.curriculum)} 교육과정</Chip>}
-                {ctx?.curriculum === 'mixed' && <Chip tone="blue">2015·2022 개정 혼재</Chip>}
-                {pack && <Chip tone="green">규칙팩 {pack.name}</Chip>}
-                <span className="truncate narrow:basis-full">{review.source.name}</span>
-              </div>
+              </h1>
+              <p className="mt-0.5 truncate text-[14px] text-ink-2 narrow:whitespace-normal">
+                {[
+                  sectionLabel(review),
+                  ctx?.curriculum === 'mixed' ? '2015·2022 개정 혼재' : ctx?.curriculum ? `${curriculumLabel(ctx.curriculum)} 교육과정` : '',
+                  pack ? `${pack.name} 지침` : '',
+                  review.source.name,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </p>
             </div>
           </div>
         </div>
         <div className="flex w-[460px] shrink-0 items-center justify-end gap-2 px-5 narrow:w-full narrow:flex-wrap narrow:justify-start narrow:px-4 narrow:pb-3">
           <Button onClick={onMap} className="narrow:px-3 narrow:[&>svg]:hidden">
-            {Icon.map()} 정렬 맵
+            {Icon.map()} 성취기준 연결
           </Button>
           <Button onClick={onReport} className="narrow:px-3 narrow:[&>svg]:hidden">
             {Icon.print()} 점검 보고서
@@ -223,7 +236,7 @@ export default function Review({ review, onQuickFix, onEditCell, onMemo, onMap, 
       </div>
 
       {/* 숫자 줄 (좁은 화면에서는 지적 카드 쪽 맨 위로 옮겨 보인다) */}
-      <div className="flex shrink-0 border-b border-line bg-paper/60 narrow:hidden">
+      <div className="flex shrink-0 border-b border-line bg-paper narrow:hidden">
         <div className="min-w-0 flex-1 px-8">
           <div className="mx-auto flex max-w-[1240px] items-center gap-2 py-2">
             {(['red', 'orange', 'gray', 'yellow'] as Severity[]).map((s, i) => (
@@ -233,7 +246,7 @@ export default function Review({ review, onQuickFix, onEditCell, onMemo, onMap, 
                 onClick={() => setFilter(filter === s ? 'all' : s)}
                 aria-pressed={filter === s}
                 className={`flex items-center gap-2 rounded-lg px-3 py-1.5 text-help font-bold transition-colors ${i === 0 ? '-ml-3' : ''} ${
-                  filter === s ? 'bg-paper shadow-[inset_0_0_0_1.5px_#0d2b57]' : 'hover:bg-paper'
+                  filter === s ? 'bg-paper shadow-[inset_0_0_0_1.5px_#0b2a5b]' : 'hover:bg-paper'
                 } ${SEVERITY[s].text}`}
               >
                 <Dot s={s} />
@@ -283,7 +296,7 @@ export default function Review({ review, onQuickFix, onEditCell, onMemo, onMap, 
       <div className="flex min-h-0 flex-1 narrow:flex-col">
         {/* 왼쪽: 문서 */}
         <div id="rv-doc" className={`relative min-w-0 flex-1 ${view === 'doc' ? '' : 'narrow:hidden'}`}>
-          <div ref={docRef} className="h-full overflow-auto bg-[#eef1f5] px-8 py-6 narrow:h-auto narrow:overflow-visible narrow:px-3 narrow:pb-6 narrow:pt-3 narrow:[touch-action:manipulation]">
+          <div ref={docRef} className="h-full overflow-auto bg-canvas px-8 py-6 narrow:h-auto narrow:overflow-visible narrow:px-3 narrow:pb-6 narrow:pt-3 narrow:[touch-action:manipulation]">
             {!hintOff && !review.edits.length && (
               <div className="mx-auto mb-3 flex max-w-[1240px] items-center gap-2 rounded-lg bg-paper px-4 py-2 text-help text-ink-2 shadow-card narrow:px-3">
                 <span className="text-brand-blue">{Icon.pen('h-4 w-4')}</span>
@@ -293,7 +306,7 @@ export default function Review({ review, onQuickFix, onEditCell, onMemo, onMap, 
                 </button>
               </div>
             )}
-            <article className="mx-auto max-w-[1240px] rounded-sm bg-paper px-10 py-9 shadow-[0_2px_10px_rgba(13,43,87,0.10)] narrow:px-4 narrow:py-5">
+            <article className="mx-auto max-w-[1240px] rounded-lg bg-paper px-10 py-9 shadow-[0_1px_3px_rgba(25,31,40,0.08)] narrow:px-4 narrow:py-5">
               {doc.tables.slice(section.from, section.to).map((t, k) => {
                 const ti = section.from + k;
                 if (!t.rows.length || t.rows.every((r) => r.every((c) => !c))) return null;
@@ -308,9 +321,11 @@ export default function Review({ review, onQuickFix, onEditCell, onMemo, onMap, 
                       highlights={selected ? [...(selected.highlights ?? []), selected.replace?.from ?? ''].filter(Boolean) : []}
                       onPick={(key) => select(key)}
                       onEdit={onEditCell}
+                      editKey={editKey}
+                      onEditDone={() => setEditKey(null)}
                     />
                     {insertAfter === ti && (
-                      <div className="-mt-3 mb-6 rounded-md border-2 border-dashed border-sev-gray bg-[#f1f3f5] px-3 py-2 text-[13px] font-bold text-ink-2">
+                      <div className="-mt-3 mb-6 rounded-md border-2 border-dashed border-sev-gray bg-[#f2f4f6] px-3 py-2 text-[13px] font-bold text-ink-2">
                         여기에 결시자 처리기준 문장을 넣으세요
                       </div>
                     )}
@@ -322,7 +337,7 @@ export default function Review({ review, onQuickFix, onEditCell, onMemo, onMap, 
           {flash && (
             <div
               role="status"
-              className="pointer-events-none absolute left-1/2 top-4 z-20 max-w-[min(820px,calc(100%-48px))] -translate-x-1/2 rounded-xl bg-[#0a2246] px-6 py-3.5 text-body font-bold text-white shadow-[0_8px_24px_rgba(13,43,87,0.35)] narrow:hidden"
+              className="pointer-events-none absolute left-1/2 top-4 z-20 max-w-[min(820px,calc(100%-48px))] -translate-x-1/2 rounded-xl bg-[#0b2a5b] px-6 py-3.5 text-body font-bold text-white shadow-[0_8px_24px_rgba(13,43,87,0.35)] narrow:hidden"
             >
               <span className="mr-2 text-[#8ce99a]">{Icon.check('inline h-5 w-5 align-[-3px]')}</span>
               {flash.text}
@@ -357,7 +372,7 @@ export default function Review({ review, onQuickFix, onEditCell, onMemo, onMap, 
                     onClick={() => setFilter(filter === s ? 'all' : s)}
                     aria-pressed={filter === s}
                     className={`flex min-h-10 items-center gap-2 rounded-lg px-2 text-help font-bold transition-colors ${
-                      filter === s ? 'shadow-[inset_0_0_0_1.5px_#0d2b57]' : ''
+                      filter === s ? 'shadow-[inset_0_0_0_1.5px_#0b2a5b]' : ''
                     } ${SEVERITY[s].text}`}
                   >
                     <Dot s={s} />
@@ -399,9 +414,23 @@ export default function Review({ review, onQuickFix, onEditCell, onMemo, onMap, 
                   open={c.key === sel}
                   memo={review.memos[c.key]}
                   onOpen={() => select(c.key)}
-                  onQuickFix={() => onQuickFix(c)}
+                  onQuickFix={() => {
+                    const i = visible.findIndex((x) => x.c.key === c.key);
+                    const next = visible[i + 1]?.c.key;
+                    onQuickFix(c);
+                    // 고친 뒤 키보드 포커스를 다음 지적으로
+                    requestAnimationFrame(() => {
+                      if (next) {
+                        setSel(next);
+                        cardEl(next)?.querySelector<HTMLButtonElement>('button')?.focus();
+                      }
+                    });
+                  }}
+                  onEditCell={cellsOf(c).length && !c.replace ? () => { setView('doc'); setEditKey(rk(cellsOf(c)[0])); requestAnimationFrame(() => reveal(c)); } : undefined}
                   onMemo={(t) => onMemo(c.key, t)}
                   onShowInDoc={() => show('doc', c)}
+                  curriculum={ex.context?.curriculum}
+                  onCompare={onCompare}
                 />
               ))}
             </ol>
@@ -435,7 +464,7 @@ export default function Review({ review, onQuickFix, onEditCell, onMemo, onMap, 
             )}
           </div>
           <div className="shrink-0 border-t border-line bg-canvas px-5 py-2.5 text-help text-ink-3 narrow:px-4">
-            성취기준 {STANDARD_COUNT['2015'] + STANDARD_COUNT['2022']}개(2015·2022 개정 중학교 전 교과){pack ? ` · ${pack.source}` : ''}
+            성취기준 {(STANDARD_COUNT['2015'] + STANDARD_COUNT['2022']).toLocaleString()}개(2015·2022 개정 중학교 전 교과){pack ? ` · ${pack.source}` : ''}
           </div>
         </aside>
       </div>
@@ -444,7 +473,7 @@ export default function Review({ review, onQuickFix, onEditCell, onMemo, onMap, 
       {flash && (
         <div
           role="status"
-          className={`pointer-events-none fixed inset-x-3 z-40 hidden gap-2 rounded-xl bg-[#0a2246] px-4 py-3 text-help font-bold text-white shadow-[0_8px_24px_rgba(13,43,87,0.35)] narrow:flex ${
+          className={`pointer-events-none fixed inset-x-3 z-40 hidden gap-2 rounded-xl bg-[#0b2a5b] px-4 py-3 text-help font-bold text-white shadow-[0_8px_24px_rgba(13,43,87,0.35)] narrow:flex ${
             view === 'doc' && selected ? 'bottom-[84px]' : 'bottom-4'
           }`}
         >
@@ -465,11 +494,6 @@ export default function Review({ review, onQuickFix, onEditCell, onMemo, onMap, 
 
 const short = (s: string) => (s.length > 26 ? `${s.slice(0, 24)}…` : s);
 
-function Chip({ children, tone }: { children: React.ReactNode; tone?: 'blue' | 'green' }) {
-  const cls = tone === 'blue' ? 'bg-brand-blue-50 text-brand-blue' : tone === 'green' ? 'bg-brand-green-50 text-brand-green' : 'bg-canvas text-ink-2';
-  return <span className={`inline-flex shrink-0 items-center rounded-md px-2 py-0.5 text-help font-bold ${cls}`}>{children}</span>;
-}
-
 function IssueItem({
   card,
   no,
@@ -480,6 +504,8 @@ function IssueItem({
   onQuickFix,
   onMemo,
   onShowInDoc,
+  onCompare,
+  onEditCell,
 }: {
   card: Card;
   no: number;
@@ -491,31 +517,15 @@ function IssueItem({
   onMemo: (t: string | null) => void;
   /** 좁은 화면: 문서 보기로 가서 이 칸을 보인다 */
   onShowInDoc?: () => void;
+  curriculum?: string;
+  onEditCell?: () => void;
+  onCompare: (code?: string) => void;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
   const insert = isInsertCard(card);
   const loc = insert ? `넣을 곳: ${insertPlace(card)}` : card.locations[0] ? locLabel(doc, card.emphasis?.[0] ?? card.locations[0]) : '';
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(insertExample(card));
-    } catch {
-      const ta = document.createElement('textarea');
-      ta.value = insertExample(card);
-      document.body.appendChild(ta);
-      ta.select();
-      try {
-        document.execCommand('copy');
-      } catch {
-        /* 복사 못 하면 직접 고르기 */
-      }
-      ta.remove();
-    }
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  };
   return (
-    <li data-card={card.key} className={`border-b border-line narrow:scroll-mt-14 ${open ? 'bg-[#f8fafc]' : ''}`}>
+    <li data-card={card.key} className={`border-b border-line narrow:scroll-mt-14 ${open ? 'bg-[#f9fafb]' : ''}`}>
       <button type="button" onClick={onOpen} className="flex w-full items-start gap-3 px-5 py-3.5 text-left hover:bg-canvas narrow:px-4">
         <span className={`mt-0.5 flex h-6 min-w-6 items-center justify-center rounded-full px-1.5 text-help font-extrabold text-white ${SEV_BADGE[card.severity]}`}>{no}</span>
         <span className="min-w-0 flex-1">
@@ -523,45 +533,26 @@ function IssueItem({
             {kindLabel(card)}
             {memo !== undefined && <span className="ml-2 rounded bg-canvas px-1.5 text-ink-3">메모함</span>}
           </span>
-          <span className="mt-0.5 block text-body font-bold leading-snug text-ink">{card.title}</span>
+          <span className="mt-0.5 block text-body font-bold leading-snug text-ink">
+            <Codes text={card.title} />
+          </span>
           {loc && <span className="mt-0.5 block truncate text-help text-ink-3">{loc}</span>}
         </span>
       </button>
       {open && (
-        <div className="space-y-3 px-5 pb-4 pl-14 narrow:pl-[52px] narrow:pr-4">
-          <div className="whitespace-pre-line rounded-lg bg-paper px-3 py-2 text-help text-ink-2 shadow-[inset_0_0_0_1px_#e3e7ed]">{card.quote}</div>
-          <div className="rounded-lg border-l-4 border-brand-navy bg-brand-blue-50 px-3 py-2">
-            <div className="text-help font-bold text-brand-navy">
-              근거 · {card.basis.source}
-              {card.basis.page && <span className="font-medium text-ink-2"> · {card.basis.page}</span>}
-            </div>
-            {card.basis.text &&
-              (card.basis.quoted ? (
-                <p className="mt-1 text-help text-ink">“{card.basis.text}”</p>
-              ) : (
-                <p className="mt-1 text-help text-ink">
-                  <b className="font-bold text-ink-2">판단 기준</b> · {card.basis.text}
-                </p>
-              ))}
-            {card.basis.url && (
-              <a href={card.basis.url} target="_blank" rel="noreferrer" className="mt-1 inline-flex items-center gap-1 text-help font-bold text-brand-blue hover:underline">
-                원문 열기 {Icon.link()}
-              </a>
-            )}
-          </div>
-          {card.fix && (
-            <p className="text-help text-ink">
-              <b className="font-bold text-brand-navy">고치는 법</b> · {card.fix}
-            </p>
+        <div className="space-y-4 px-5 pb-5 pl-14 narrow:pl-[52px] narrow:pr-4">
+          <Proof card={card} doc={doc} fixed={false} />
+          {card.fix && card.rule !== 'J4' && <p className="text-[15px] leading-[1.7] text-ink-2">{card.fix}</p>}
+          {card.replace && (
+            <Button variant="primary" onClick={onQuickFix} className="w-full" size="lg">
+              {Icon.wand()} 이 칸 바로 고치기
+            </Button>
           )}
-          {insert && (
-            <div className="rounded-lg bg-paper px-3 py-2.5 shadow-[inset_0_0_0_1px_#e3e7ed]">
-              <div className="text-help font-bold text-ink-3">예시 문장 — 학교 규정에 맞게 고쳐 쓰세요</div>
-              <p className="mt-0.5 whitespace-pre-line text-help text-ink">{insertExample(card)}</p>
-              <div className="mt-2">
-                <Button onClick={copy}>{copied ? <>{Icon.check('h-4 w-4')} 복사했어요</> : '문장 복사'}</Button>
-              </div>
-            </div>
+          <BasisLine card={card} />
+          {card.rule === 'J5' && card.title.match(/\[[^\]]+\]/) && (
+            <button type="button" onClick={() => onCompare(card.title.match(/\[[^\]]+\]/)![0])} className="-mt-2 flex min-h-10 items-center gap-1 text-[14px] font-bold text-brand-blue">
+              2015·2022 문장 나란히 보기 {Icon.arrow('h-4 w-4')}
+            </button>
           )}
           {card.note && <p className="text-help text-ink-3">{card.note}</p>}
           {draft !== null ? (
@@ -582,11 +573,6 @@ function IssueItem({
             </div>
           ) : (
             <div className="flex flex-wrap items-center gap-2">
-              {card.replace && (
-                <Button variant="primary" onClick={onQuickFix}>
-                  {Icon.wand()} 바로 고치기
-                </Button>
-              )}
               <Button onClick={() => setDraft(memo ?? '')}>{memo !== undefined ? '메모 고치기' : '메모하고 넘기기'}</Button>
               {memo !== undefined && (
                 <Button variant="quiet" onClick={() => onMemo(null)}>
@@ -598,15 +584,11 @@ function IssueItem({
                   문서에서 보기 {Icon.arrow('h-4 w-4')}
                 </Button>
               )}
-              {!card.replace && !insert && card.actions.includes('fix') && <span className="text-help text-ink-3">문서의 칸을 두 번 눌러 직접 고칠 수 있어요</span>}
-            </div>
-          )}
-          {card.replace && (
-            <div className="rounded-lg bg-canvas px-3 py-2 text-help text-ink-2">
-              <span className="font-bold text-ink-3">바뀌는 내용 </span>
-              <span className="text-sev-red line-through">{short(card.replace.from)}</span>
-              <span className="mx-1">→</span>
-              <span className="font-bold text-brand-green">{short(card.replace.to)}</span>
+              {onEditCell && card.actions.includes('fix') && (
+                <Button onClick={onEditCell}>
+                  {Icon.pen('h-4 w-4')} 칸 직접 고치기
+                </Button>
+              )}
             </div>
           )}
           {memo && <p className="rounded-lg bg-canvas px-3 py-2 text-help text-ink-2">메모: {memo}</p>}
@@ -625,6 +607,8 @@ function DocTableView({
   highlights,
   onPick,
   onEdit,
+  editKey,
+  onEditDone,
 }: {
   table: ParsedTable;
   index: number;
@@ -634,9 +618,21 @@ function DocTableView({
   highlights: string[];
   onPick: (key: string) => void;
   onEdit: (ref: CellRef, text: string) => void;
+  editKey?: string | null;
+  onEditDone?: () => void;
 }) {
-  const [editing, setEditing] = useState<string | null>(null);
+  const [editing, setEditingState] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
+  const setEditing = (k: string | null) => {
+    setEditingState(k);
+    if (!k) onEditDone?.();
+  };
+  useEffect(() => {
+    if (!editKey || !editKey.startsWith(`${index}-`)) return;
+    const [, r, c] = editKey.split('-').map(Number);
+    setEditingState(editKey);
+    setDraft(table.rows[r]?.[c] ?? '');
+  }, [editKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const covered = new Set<string>();
   const spanAt = new Map<string, { rowSpan: number; colSpan: number }>();
   for (const s of table.spans) {
@@ -693,7 +689,7 @@ function DocTableView({
                     onClick={top ? () => onPick(top.c.key) : undefined}
                     onDoubleClick={() => { setEditing(key); setDraft(text); }}
                     title={editing === key ? undefined : '두 번 눌러 고치기'}
-                    className={`group relative border border-[#9aa3ad] px-1.5 py-1 align-middle ${isHead ? 'bg-[#f1f3f5] text-center font-bold' : ''} ${
+                    className={`group relative border border-[#b0b8c1] px-1.5 py-1 align-middle ${isHead ? 'bg-[#f2f4f6] text-center font-bold' : ''} ${
                       top ? `${SEV_BG[top.c.severity]} cursor-pointer` : ''
                     } ${isEdited && !top ? 'bg-brand-green-50' : ''} ${isSel ? `outline outline-[2.5px] -outline-offset-2 ${SEV_RING[top?.c.severity ?? 'red']}` : ''}`}
                   >
@@ -758,7 +754,7 @@ function Highlight({ text, marks }: { text: string; marks: string[] }) {
     <>
       {parts.map((p, i) =>
         list.includes(p) ? (
-          <mark key={i} className="rounded-sm bg-[#ffe066] px-0.5 text-ink [box-decoration-break:clone]">
+          <mark key={i} className="bg-transparent text-ink underline decoration-sev-red decoration-2 underline-offset-[4px] [text-decoration-skip-ink:none]">
             {p}
           </mark>
         ) : (

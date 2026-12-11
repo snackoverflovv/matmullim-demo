@@ -1,79 +1,47 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import type { CellRef, ParsedTable } from '../domain/types';
 import { refKey, sameRef } from './helpers';
-import { Icon } from './primitives';
 
-export type Step = 'upload' | 'overview' | 'review' | 'map' | 'report';
+export type Step = 'upload' | 'overview' | 'review' | 'map' | 'report' | 'compare';
 export const STEPS: { id: Step; label: string }[] = [
-  { id: 'upload', label: '올리기' },
+  { id: 'upload', label: '처음' },
   { id: 'overview', label: '전체 현황' },
   { id: 'review', label: '점검' },
-  { id: 'map', label: '정렬 맵' },
+  { id: 'map', label: '성취기준 연결' },
   { id: 'report', label: '보고서' },
 ];
 
-const LOGO = `${import.meta.env.BASE_URL}brand/logo-mark.png`;
+const LOGO = `${import.meta.env.BASE_URL}brand/mark-64.png`;
 
-/** 흰 상단바 + 아래 1px 선. 좁은 화면에서는 한 줄로 줄이고 단계 줄은 옆으로 밀어 본다 */
+/** 흰 상단바. 넓은 화면은 단계 글자 탭, 좁은 화면은 로고와 지금 단계 이름만 */
 export function Header({ step, enabled, onStep }: { step: Step; enabled: Record<Step, boolean>; onStep: (s: Step) => void }) {
-  const idx = STEPS.findIndex((s) => s.id === step);
-  const nav = useRef<HTMLElement>(null);
-  // 단계 줄이 넘칠 때(좁은 화면): 지금 단계가 다 보이는 한에서 앞 단계(올리기)를 최대한 남기고,
-  // 앞 단계가 글자 조각으로 잘려 보이면 그다음 단계 경계에서 시작한다
-  useEffect(() => {
-    const el = nav.current;
-    const cur = el?.querySelector<HTMLElement>('[aria-current="step"]');
-    if (!el || !cur || el.scrollWidth <= el.clientWidth) return;
-    let left = Math.max(0, cur.offsetLeft + cur.offsetWidth + 8 - el.clientWidth);
-    const cut = [...el.querySelectorAll<HTMLElement>('button')].find((b) => b.offsetLeft < left && left < b.offsetLeft + b.offsetWidth);
-    if (cut && left - cut.offsetLeft > 12) left = cut.offsetLeft + cut.offsetWidth;
-    el.scrollTo({ left, behavior: 'smooth' });
-  }, [step]);
+  const cur = STEPS.find((s) => s.id === step);
   return (
     <header className="shrink-0 border-b border-line bg-paper">
-      <div className="mx-auto flex h-14 w-[calc(100%-48px)] max-w-page items-center justify-between narrow:h-12 narrow:w-full narrow:justify-start narrow:gap-2 narrow:pl-4">
-        <div className="flex w-[260px] items-center gap-2 narrow:w-auto narrow:shrink-0">
-          <img src={LOGO} alt="" className="h-8 w-8 narrow:h-7 narrow:w-7" />
-          <span className="text-key font-extrabold tracking-[-0.03em] text-brand-navy">맞물림</span>
-        </div>
-        <nav
-          ref={nav}
-          className="flex h-full items-stretch narrow:relative narrow:min-w-0 narrow:flex-1 narrow:overflow-x-auto narrow:pr-4 narrow:[mask-image:linear-gradient(to_right,#000_calc(100%_-_16px),transparent)] narrow:[scrollbar-width:none] narrow:[&::-webkit-scrollbar]:hidden"
-          aria-label="단계"
-        >
-          {STEPS.map((s, i) => {
+      <div className="mx-auto flex h-14 w-[calc(100%-48px)] max-w-page items-center justify-between narrow:h-[52px] narrow:w-[calc(100%-40px)]">
+        <button type="button" onClick={() => onStep('upload')} className="flex w-[220px] items-center gap-2 narrow:w-auto" aria-label="맞물림 처음 화면">
+          <img src={LOGO} alt="" className="h-7 w-7 narrow:h-6 narrow:w-6" />
+          <span className="text-[19px] font-bold tracking-[-0.03em] text-brand-navy narrow:text-[18px]">맞물림</span>
+        </button>
+        <nav className="flex h-full items-stretch gap-1 narrow:hidden" aria-label="단계">
+          {STEPS.filter((s) => s.id === 'upload' || enabled[s.id]).map((s) => {
             const active = s.id === step;
-            const done = i < idx && enabled[s.id];
             return (
               <button
                 key={s.id}
                 type="button"
-                disabled={!enabled[s.id]}
                 onClick={() => onStep(s.id)}
-                aria-current={active ? 'step' : undefined}
-                className={`relative flex items-center gap-2 px-4 text-help transition-colors duration-150 disabled:cursor-default narrow:shrink-0 narrow:gap-1.5 narrow:whitespace-nowrap narrow:px-2 ${
-                  active ? 'font-bold text-brand-navy' : done ? 'font-bold text-ink-2 hover:text-brand-navy' : 'text-ink-3 enabled:hover:text-ink'
-                }`}
+                aria-current={active ? 'page' : undefined}
+                className={`relative px-3.5 text-[15px] transition-colors ${active ? 'font-bold text-ink' : 'font-medium text-ink-3 hover:text-ink'}`}
               >
-                <span
-                  className={`flex h-6 w-6 items-center justify-center rounded-full text-help font-bold ${
-                    active ? 'bg-brand-navy text-white' : done ? 'bg-brand-green-50 text-brand-green' : 'bg-canvas text-ink-3'
-                  }`}
-                >
-                  {done ? Icon.check('h-3.5 w-3.5') : i + 1}
-                </span>
                 {s.label}
-                {active && <span className="absolute bottom-0 left-3 right-3 h-[3px] rounded-t bg-brand-navy" aria-hidden />}
+                {active && <span className="absolute inset-x-3.5 bottom-0 h-0.5 bg-ink" aria-hidden />}
               </button>
             );
           })}
         </nav>
-        <div className="flex w-[260px] items-center justify-end gap-2 narrow:hidden">
-          <div className="flex items-center gap-2 rounded-lg py-1 pl-1 pr-2">
-            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-brand-navy text-help font-bold text-white">정</span>
-            <span className="text-help font-bold text-ink">○○중 정보과</span>
-          </div>
-        </div>
+        <span className="hidden text-[14px] font-bold text-ink-3 narrow:inline">{cur && step !== 'upload' ? cur.label : ''}</span>
+        <div className="w-[220px] narrow:hidden" aria-hidden />
       </div>
     </header>
   );

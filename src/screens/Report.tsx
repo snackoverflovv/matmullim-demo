@@ -34,7 +34,7 @@ export default function Report({ reviews, onBack, cover = false }: { reviews: Re
   const sorted = reviews.map((r, i) => ({ r, i })).sort((a, b) => score(b.r) - score(a.r) || a.i - b.i).map((x) => x.r);
   const detail = cover && onlyProblems ? sorted.filter(hasProblem) : sorted;
   return (
-    <div className="flex-1 overflow-auto bg-[#eef1f5] py-6 narrow:py-4 print:overflow-visible print:bg-white print:py-0">
+    <div className="flex-1 overflow-auto bg-[#eef0f3] py-6 narrow:py-4 print:overflow-visible print:bg-white print:py-0">
       <div className="mx-auto mb-4 flex w-[860px] items-center justify-between gap-4 narrow:w-[calc(100%-24px)] narrow:flex-wrap narrow:gap-3 print:hidden">
         <button type="button" onClick={onBack} className="rounded-lg px-2 py-1 text-help font-bold text-brand-blue hover:bg-brand-blue-50">
           ← {cover ? '전체 현황' : '점검 화면'}
@@ -88,8 +88,8 @@ function CoverPage({ reviews, now }: { reviews: Review[]; now: Date }) {
     { red: 0, orange: 0, gray: 0 },
   );
   const packs = [...new Set(reviews.map((r) => packFor(r.ex.context?.year)?.source).filter(Boolean))];
-  const th = 'border border-[#c5ced8] px-2 py-1.5 text-left font-bold';
-  const td = 'border border-[#c5ced8] px-2 py-1.5';
+  const th = 'border border-[#d1d6db] px-2 py-1.5 text-left font-bold';
+  const td = 'border border-[#d1d6db] px-2 py-1.5';
   return (
     <Page>
       <header className="border-b-2 border-brand-navy pb-3">
@@ -156,7 +156,7 @@ function CoverPage({ reviews, now }: { reviews: Review[]; now: Date }) {
         <tbody>
           <tr>
             {['점검자', '확인', '날짜'].map((k) => (
-              <td key={k} className="w-1/3 border border-[#c5ced8] px-3 py-3 narrow:px-2">
+              <td key={k} className="w-1/3 border border-[#d1d6db] px-3 py-3 narrow:px-2">
                 <span className="font-bold text-ink-2">{k}</span>
                 <span className="ml-2 inline-block w-[150px] border-b border-ink-3 align-bottom narrow:ml-1 narrow:w-10">&nbsp;</span>
                 {k !== '날짜' && <span className="ml-1 text-ink-3">(인)</span>}
@@ -180,7 +180,7 @@ function CalendarPage({ sc }: { sc: SchoolCalendar }) {
   const MIN = 5;
   const per = new Map(sc.cal.weeks.map((w) => [`${w.week.m}-${w.week.w}`, w]));
   const busy = sc.cal.weeks.filter((w) => w.perf >= MIN);
-  const cell = 'border border-[#c5ced8] text-center';
+  const cell = 'border border-[#d1d6db] text-center';
   return (
     <Page breakBefore>
       <header className="border-b-2 border-brand-navy pb-3">
@@ -307,7 +307,7 @@ function ReportPage({ r, now, breakBefore }: { r: Review; now: Date; breakBefore
             <thead>
               <tr className="bg-canvas">
                 {['번호', '구분', '내용 · 위치', '근거', '처리'].map((h) => (
-                  <th key={h} className="border border-[#c5ced8] px-2 py-1.5 text-left font-bold">
+                  <th key={h} className="border border-[#d1d6db] px-2 py-1.5 text-left font-bold">
                     {h}
                   </th>
                 ))}
@@ -318,17 +318,17 @@ function ReportPage({ r, now, breakBefore }: { r: Review; now: Date; breakBefore
                 const [sev, str] = kindLabel(x).split(' · ');
                 return (
                   <tr key={`${x.key}-${i}`} className="break-inside-avoid align-top">
-                    <td className="border border-[#c5ced8] px-2 py-1.5 text-center font-bold">{i + 1}</td>
-                    <td className={`border border-[#c5ced8] px-2 py-1.5 font-bold ${SEVERITY[x.severity].text}`}>
+                    <td className="border border-[#d1d6db] px-2 py-1.5 text-center font-bold">{i + 1}</td>
+                    <td className={`border border-[#d1d6db] px-2 py-1.5 font-bold ${SEVERITY[x.severity].text}`}>
                       {sev}
                       {str && <div className="font-medium text-ink-3">{str}</div>}
                     </td>
-                    <td className="border border-[#c5ced8] px-2 py-1.5">
+                    <td className="border border-[#d1d6db] px-2 py-1.5">
                       <div className="font-bold">{x.title}</div>
                       {isInsertCard(x) ? <div className="text-ink-3">넣을 곳: {insertPlace(x)}</div> : x.locations[0] && <div className="text-ink-3">{locLabel(r.doc, x.emphasis?.[0] ?? x.locations[0])}</div>}
                       {x.fix && <div className="mt-0.5 text-ink-2">→ {x.fix}</div>}
                     </td>
-                    <td className="border border-[#c5ced8] px-2 py-1.5 text-ink-2">
+                    <td className="border border-[#d1d6db] px-2 py-1.5 text-ink-2">
                       {x.basis.source}
                       {x.basis.page ? ` · ${x.basis.page}` : ''}
                       {x.basis.text && (
@@ -337,7 +337,7 @@ function ReportPage({ r, now, breakBefore }: { r: Review; now: Date; breakBefore
                         </div>
                       )}
                     </td>
-                    <td className="border border-[#c5ced8] px-2 py-1.5">
+                    <td className="border border-[#d1d6db] px-2 py-1.5">
                       {r.memos[x.key] !== undefined ? (
                         <>
                           메모함<div className="text-ink-3">{r.memos[x.key]}</div>
@@ -363,7 +363,7 @@ function ReportPage({ r, now, breakBefore }: { r: Review; now: Date; breakBefore
             {r.edits.map((e, i) => (
               <li key={`${e.table}-${e.row}-${e.col}-${i}`} className="flex gap-2">
                 <span className="w-56 shrink-0 truncate text-ink-3 narrow:w-28">{locLabel(r.doc, { doc: 'plan', table: e.table, row: e.row, col: e.col })}</span>
-                <span className="text-sev-red line-through">{e.from.slice(0, 50)}</span>→<span className="font-bold text-brand-green">{e.to.slice(0, 60)}</span>
+                <span className="text-sev-red line-through">{e.from}</span>→<span className="font-bold text-brand-green">{e.to}</span>
               </li>
             ))}
           </ul>
@@ -395,8 +395,8 @@ const clip = (t: string) => (t.length > 120 ? `${t.slice(0, 118)}…` : t);
 function Row({ k, v }: { k: string; v: string }) {
   return (
     <tr>
-      <th className="w-32 border border-[#c5ced8] bg-canvas px-2 py-1.5 text-left font-bold narrow:w-24">{k}</th>
-      <td className="border border-[#c5ced8] px-2 py-1.5">{v}</td>
+      <th className="w-32 border border-[#d1d6db] bg-canvas px-2 py-1.5 text-left font-bold narrow:w-24">{k}</th>
+      <td className="border border-[#d1d6db] px-2 py-1.5">{v}</td>
     </tr>
   );
 }

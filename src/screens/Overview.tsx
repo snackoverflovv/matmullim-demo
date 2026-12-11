@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { LoadNotice, LoadStats } from '../App';
 import { curriculumLabel } from '../domain/standards';
 import { counts, resolvedCards, sectionLabel, type Review } from '../domain/workspace';
@@ -32,14 +32,23 @@ type Props = {
 const SEVS: Severity[] = ['red', 'orange', 'gray'];
 
 export type StatusId = 'fix' | 'guide' | 'check' | 'pass' | 'noplan';
-export const STATUS_LABEL: Record<StatusId, string> = { fix: '수정 필요', guide: '지침 확인', check: '확인 필요', pass: '통과', noplan: '평가표 못 읽음' };
+export const STATUS_LABEL: Record<StatusId, string> = { fix: '수정 필요', guide: '지침 확인', check: '확인할 곳 있음', pass: '통과', noplan: '평가표 못 읽음' };
 const STATUS_TONE: Record<StatusId, string> = {
-  fix: 'bg-[#fdecef] text-sev-red',
-  guide: 'bg-[#fff1e8] text-sev-orange',
-  check: 'bg-[#f1f3f5] text-ink-2',
-  pass: 'bg-brand-green-50 text-brand-green',
-  noplan: 'bg-[#f4f1e8] text-[#7a5d00] shadow-[inset_0_0_0_1px_#e6dcbf]',
+  fix: 'text-sev-red',
+  guide: 'text-sev-orange',
+  check: 'text-ink-2',
+  pass: 'text-brand-green',
+  noplan: 'text-sev-yellow',
 };
+/** 상태 띠 칸 색 */
+const STATUS_FILL: Record<StatusId, string> = {
+  fix: 'bg-sev-red',
+  guide: 'bg-[#f08c4b]',
+  check: 'bg-[#aeb5bf]',
+  pass: 'bg-[#cfe9d9]',
+  noplan: 'bg-[#e3c86b]',
+};
+const STATUS_DOT: Record<StatusId, string> = { fix: 'bg-sev-red', guide: 'bg-[#f08c4b]', check: 'bg-[#aeb5bf]', pass: 'bg-[#8fd0a8]', noplan: 'bg-[#e3c86b]' };
 const STATUS_RANK: Record<StatusId, number> = { fix: 5, noplan: 4, guide: 3, check: 2, pass: 1 };
 
 export const unreadable = (r: Review) => r.ex.plan.length === 0;
@@ -57,7 +66,12 @@ export function statusOf(r: Review): StatusId {
 export function StatusBadge({ r }: { r: Review }) {
   const s = statusOf(r);
   const label = s === 'check' ? `확인 ${counts(r).gray}건` : STATUS_LABEL[s];
-  return <span className={`inline-flex shrink-0 items-center whitespace-nowrap rounded-md px-2 py-1 text-help font-bold ${STATUS_TONE[s]}`}>{label}</span>;
+  return (
+    <span className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-help font-bold ${STATUS_TONE[s]}`}>
+      <span className={`h-2 w-2 rounded-full ${STATUS_DOT[s]}`} aria-hidden />
+      {label}
+    </span>
+  );
 }
 
 type FilterId = 'all' | StatusId;
@@ -67,6 +81,11 @@ export default function Overview({ reviews, order, stats, notice, onDismissNotic
   const [filter, setFilter] = useState<FilterId>('all');
   const [q, setQ] = useState('');
   const [closed, setClosed] = useState<Set<string>>(new Set());
+  const tabs = useRef<HTMLDivElement>(null);
+  // 휴대폰에서 달력으로 바로 들어오면(?try=cal) 달력이 첫 화면에 오게
+  useEffect(() => {
+    if (view !== 'list' && window.matchMedia?.('(max-width: 1023.98px)').matches) tabs.current?.scrollIntoView({ block: 'start' });
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const total = { red: 0, orange: 0, gray: 0, yellow: 0 } as Record<Severity, number>;
   for (const r of reviews) {
@@ -75,7 +94,6 @@ export default function Overview({ reviews, order, stats, notice, onDismissNotic
   }
   const needFix = reviews.filter((r) => counts(r).red > 0).length;
   const noPlan = reviews.filter(unreadable).length;
-  const clean = reviews.filter((r) => !unreadable(r) && counts(r).red + counts(r).orange === 0).length;
   const files = new Set(reviews.map((r) => r.source.id)).size;
 
   // 처음 읽을 때 정한 순서 그대로 (고쳐도 줄이 움직이지 않게)
@@ -143,7 +161,7 @@ export default function Overview({ reviews, order, stats, notice, onDismissNotic
 
       <div className="flex items-end justify-between gap-6 narrow:flex-col narrow:items-start narrow:gap-3">
         <div>
-          <h1 className="text-title font-extrabold tracking-[-0.03em] text-ink">
+          <h1 className="text-title font-bold tracking-[-0.03em] text-ink narrow:text-[24px] narrow:leading-[1.4]">
             {needFix > 0 ? (
               <>
                 {reviews.length}개 교과 중 <span className="text-sev-red">{needFix}개 교과</span>에 확인된 오류가 있어요
@@ -170,14 +188,38 @@ export default function Overview({ reviews, order, stats, notice, onDismissNotic
         </div>
       </div>
 
-      <div className="grid grid-cols-4 gap-4 narrow:grid-cols-2 narrow:gap-3">
-        <Stat label="점검한 교과" value={reviews.length} unit="개" />
-        <Stat label="확인된 오류" value={total.red} unit="건" tone={total.red ? 'red' : undefined} />
-        <Stat label="지침과 다름" value={total.orange} unit="건" tone={total.orange ? 'orange' : undefined} />
-        <Stat label="오류 없는 교과" value={clean} unit="개" tone="green" />
-      </div>
+      {/* 교과 하나가 한 칸인 상태 띠 */}
+      <section aria-label="교과별 상태" className="rounded-2xl bg-paper px-6 py-5 narrow:px-4 narrow:py-4">
+        <div className="flex gap-1">
+          {ordered.map((r) => (
+            <button
+              key={r.id}
+              type="button"
+              onClick={() => onOpen(r.id)}
+              title={`${sectionLabel(r)} · ${STATUS_LABEL[statusOf(r)]}`}
+              className="group flex min-w-0 flex-1 flex-col items-stretch gap-1.5"
+            >
+              <span className={`h-3 rounded-[3px] transition-transform group-hover:scale-y-125 ${STATUS_FILL[statusOf(r)]}`} />
+              <span className="truncate text-center text-[12px] font-medium text-ink-2 narrow:hidden">{r.ex.context?.subject || sectionLabel(r)}</span>
+            </button>
+          ))}
+        </div>
+        <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-1 text-help text-ink-2">
+          {(['fix', 'guide', 'check', 'noplan', 'pass'] as StatusId[])
+            .filter((f) => countFor(f))
+            .map((f) => (
+              <span key={f} className="inline-flex items-center gap-1.5">
+                <span className={`h-2.5 w-2.5 rounded-[2px] ${STATUS_FILL[f]}`} aria-hidden />
+                {STATUS_LABEL[f]} <b className="font-bold tabular-nums text-ink">{countFor(f)}</b>
+              </span>
+            ))}
+          <span className="ml-auto text-ink-2 narrow:ml-0 narrow:basis-full">
+            확인된 오류 <b className="font-bold text-sev-red">{total.red}</b>건 · 지침과 다름 <b className="font-bold text-sev-orange">{total.orange}</b>건
+          </span>
+        </div>
+      </section>
 
-      <div className="flex gap-1 border-b border-line" role="tablist" aria-label="보기">
+      <div ref={tabs} className="flex scroll-mt-2 gap-1 border-b border-line" role="tablist" aria-label="보기">
         {VIEWS.map((v) => (
           <button
             key={v.id}
@@ -208,15 +250,15 @@ export default function Overview({ reviews, order, stats, notice, onDismissNotic
               aria-pressed={on}
               onClick={() => setFilter(f)}
               disabled={f !== 'all' && n === 0}
-              className={`rounded-full px-3.5 py-1.5 text-help font-bold transition-colors disabled:cursor-default disabled:opacity-40 ${
-                on ? 'bg-brand-navy text-white' : 'bg-paper text-ink-2 shadow-[inset_0_0_0_1px_#e3e7ed] enabled:hover:bg-canvas'
+              className={`h-9 rounded-lg px-3 text-help font-bold transition-colors disabled:cursor-default disabled:opacity-40 narrow:h-10 ${
+                on ? 'bg-brand-navy text-white' : 'bg-paper text-ink-2 enabled:hover:bg-line'
               }`}
             >
               {f === 'all' ? '전체' : STATUS_LABEL[f]} <span className={on ? 'text-white/80' : 'text-ink-3'}>{n}</span>
             </button>
           );
         })}
-        <label className="ml-auto flex h-10 w-[280px] items-center gap-2 rounded-lg bg-paper px-3 shadow-[inset_0_0_0_1px_#e3e7ed] focus-within:shadow-[inset_0_0_0_1.5px_#0b5cad] narrow:ml-0 narrow:mt-1 narrow:h-11 narrow:w-full">
+        <label className="ml-auto flex h-10 w-[280px] items-center gap-2 rounded-lg bg-paper px-3 focus-within:shadow-[inset_0_0_0_1.5px_#0b2a5b] narrow:ml-0 narrow:mt-1 narrow:h-11 narrow:w-full">
           <svg className="h-4 w-4 shrink-0 text-ink-3" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden>
             <circle cx="9" cy="9" r="5.5" />
             <path d="M13.5 13.5L17 17" />
@@ -231,7 +273,8 @@ export default function Overview({ reviews, order, stats, notice, onDismissNotic
       </div>
 
       {/* 좁은 화면: 표는 이 상자 안에서 옆으로 밀어 보고, 교과 칸은 왼쪽에 붙어 있다 */}
-      <section className="overflow-hidden rounded-xl bg-paper shadow-card narrow:overflow-x-auto">
+      <MobileList groups={visibleGroups} onOpen={onOpen} />
+      <section className="overflow-hidden rounded-2xl bg-paper narrow:hidden">
         <table className="w-full table-fixed border-collapse text-left narrow:w-[908px]">
           <colgroup>
             <col />
@@ -273,10 +316,10 @@ export default function Overview({ reviews, order, stats, notice, onDismissNotic
             return (
               <tbody key={g.id}>
                 {showHead && (
-                  <tr className="cursor-pointer border-b border-line bg-[#f9fafb] hover:bg-canvas" onClick={() => toggle(g.id)} aria-expanded={open}>
+                  <tr className="cursor-pointer border-b border-line bg-[#f9fafb] hover:bg-canvas" onClick={() => toggle(g.id)}>
                     <td colSpan={4} className="py-2.5 pl-5 pr-3 narrow:pl-4">
                       <span className="flex min-w-0 items-center gap-2">
-                        <span className={`text-ink-3 transition-transform ${open ? '' : '-rotate-90'}`}>{Icon.chevron('h-4 w-4')}</span>
+                        <button type="button" aria-expanded={open} aria-label={`${g.name} ${open ? '접기' : '펼치기'}`} onClick={(e) => { e.stopPropagation(); toggle(g.id); }} className={`text-ink-3 transition-transform ${open ? '' : '-rotate-90'}`}>{Icon.chevron('h-4 w-4')}</button>
                         <span className="text-brand-blue">{Icon.file('h-4 w-4')}</span>
                         <span className="truncate text-help font-bold text-ink">{g.name}</span>
                         <span className="shrink-0 text-help text-ink-3">
@@ -285,7 +328,7 @@ export default function Overview({ reviews, order, stats, notice, onDismissNotic
                       </span>
                     </td>
                     {SEVS.map((s) => (
-                      <td key={s} className={`px-3 py-2.5 text-help font-extrabold ${sum[s as 'red'] ? SEVERITY[s].text : 'text-line'}`}>
+                      <td key={s} className={`px-3 py-2.5 text-help font-bold ${sum[s as 'red'] ? SEVERITY[s].text : 'text-[#c5ccd4]'}`}>
                         {sum[s as 'red']}
                       </td>
                     ))}
@@ -310,7 +353,7 @@ export default function Overview({ reviews, order, stats, notice, onDismissNotic
                         <td className={`px-3 py-3 text-help ${unreadable(r) ? 'font-bold text-[#7a5d00]' : 'text-ink-2'}`}>{unreadable(r) ? '못 읽음' : `${r.ex.plan.length}개`}</td>
                         <td className="px-3 py-3 text-help text-ink-2">{r.ex.planStandards.length}개</td>
                         {SEVS.map((s) => (
-                          <td key={s} className={`px-3 py-3 text-key font-extrabold ${n[s] ? SEVERITY[s].text : 'text-line'}`}>
+                          <td key={s} className={`px-3 py-3 text-key font-bold tabular-nums ${n[s] ? SEVERITY[s].text : 'text-[#c5ccd4]'}`}>
                             {n[s]}
                           </td>
                         ))}
@@ -346,15 +389,47 @@ export default function Overview({ reviews, order, stats, notice, onDismissNotic
   );
 }
 
-function Stat({ label, value, unit, tone }: { label: string; value: number; unit: string; tone?: 'red' | 'orange' | 'green' }) {
-  const color = tone === 'red' ? 'text-sev-red' : tone === 'orange' ? 'text-sev-orange' : tone === 'green' ? 'text-brand-green' : 'text-ink';
+function MobileList({ groups, onOpen }: { groups: { id: string; name: string; shown: Review[] }[]; onOpen: (id: string) => void }) {
   return (
-    <div className="rounded-xl bg-paper px-5 py-4 shadow-card narrow:px-4 narrow:py-3">
-      <div className="text-help font-bold text-ink-3">{label}</div>
-      <div className={`mt-1 text-[34px] font-extrabold leading-none tracking-[-0.03em] ${color}`}>
-        {value}
-        <span className="ml-1 text-body font-bold">{unit}</span>
-      </div>
-    </div>
+    <section className="hidden overflow-hidden rounded-2xl bg-paper narrow:block">
+      {groups.map((g) => (
+        <div key={g.id}>
+          {groups.length > 1 && <div className="border-b border-line bg-[#f9fafb] px-4 py-2.5 text-help font-bold text-ink-2">{g.name}</div>}
+          <ul>
+            {g.shown.map((r) => {
+              const n = counts(r);
+              return (
+                <li key={r.id} className="border-b border-line last:border-b-0">
+                  <button type="button" onClick={() => onOpen(r.id)} className="flex min-h-[64px] w-full items-center gap-3 px-4 py-3 text-left active:bg-canvas">
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-body font-bold text-ink">{sectionLabel(r)}</span>
+                      <span className="mt-0.5 block text-help text-ink-2">
+                        {n.red + n.orange + n.gray ? (
+                          <>
+                            {n.red > 0 && <span className="text-sev-red">확인된 오류 {n.red}</span>}
+                            {n.red > 0 && n.orange + n.gray > 0 && ' · '}
+                            {n.orange > 0 && <span className="text-sev-orange">지침과 다름 {n.orange}</span>}
+                            {n.orange > 0 && n.gray > 0 && ' · '}
+                            {n.gray > 0 && <span>확인 필요 {n.gray}</span>}
+                          </>
+                        ) : unreadable(r) ? (
+                          '평가표를 읽지 못했어요'
+                        ) : (
+                          '지적 없음'
+                        )}
+                      </span>
+                    </span>
+                    <StatusBadge r={r} />
+                    <span className="text-ink-3" aria-hidden>
+                      {Icon.arrow('h-4 w-4')}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      ))}
+    </section>
   );
 }

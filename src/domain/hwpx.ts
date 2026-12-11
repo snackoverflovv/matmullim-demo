@@ -1,7 +1,7 @@
 // HWPX 파서: zip 안의 Contents/section*.xml에서 표(hp:tbl → hp:tr → hp:tc)를 2차원 배열로 뽑는다.
 // 셀 병합은 최소한만 처리한다: 병합 시작 칸에만 글자를 두고 가려진 칸은 "", 병합 정보는 spans에 남긴다.
-import JSZip from 'jszip';
-import { DOMParser } from '@xmldom/xmldom';
+import { readZip } from './zipread';
+import { xmlParser } from './xml';
 import type { DocKind, ParsedDocument, ParsedTable, Span } from './types';
 
 type El = {
@@ -73,7 +73,7 @@ function parseTable(tbl: El, title: string): ParsedTable {
 }
 
 export async function parseHwpx(data: ArrayBuffer | Uint8Array, fileName: string, doc: DocKind): Promise<ParsedDocument> {
-  const zip = await JSZip.loadAsync(data);
+  const zip = await readZip(data);
   const sections = Object.keys(zip.files)
     .filter((n) => /^Contents\/section\d+\.xml$/i.test(n))
     .sort((a, b) => Number(a.match(/(\d+)\.xml$/i)![1]) - Number(b.match(/(\d+)\.xml$/i)![1]));
@@ -84,7 +84,7 @@ export async function parseHwpx(data: ArrayBuffer | Uint8Array, fileName: string
   let title = '';
   for (const name of sections) {
     const xml = await zip.file(name)!.async('string');
-    const root = new DOMParser().parseFromString(xml, 'text/xml').documentElement as unknown as El;
+    const root = (await xmlParser()).parseFromString(xml, 'text/xml').documentElement as unknown as El;
     let lastText = '';
     for (const p of kids(root, 'p')) {
       const text = paragraphText(p);

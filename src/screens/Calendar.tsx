@@ -33,7 +33,7 @@ export default function CalendarView({ reviews }: { reviews: Review[] }) {
               type="button"
               aria-pressed={i === pick}
               onClick={() => setPick(i)}
-              className={`rounded-full px-3.5 py-1.5 text-help font-bold ${i === pick ? 'bg-brand-navy text-white' : 'bg-paper text-ink-2 shadow-[inset_0_0_0_1px_#e3e7ed] hover:bg-canvas'}`}
+              className={`rounded-full px-3.5 py-1.5 text-help font-bold ${i === pick ? 'bg-brand-navy text-white' : 'bg-paper text-ink-2 shadow-[inset_0_0_0_1px_#e5e8eb] hover:bg-canvas'}`}
             >
               {c.title} · {c.subjects.length}개 교과
             </button>
@@ -83,7 +83,7 @@ function Grid({ sc, min, setMin }: { sc: SchoolCalendar; min: number; setMin: (n
               type="button"
               aria-pressed={n === min}
               onClick={() => setMin(n)}
-              className={`h-8 min-w-8 rounded-lg px-2 ${n === min ? 'bg-brand-navy text-white' : 'bg-paper shadow-[inset_0_0_0_1px_#e3e7ed] hover:bg-canvas'}`}
+              className={`h-8 min-w-8 rounded-lg px-2 ${n === min ? 'bg-brand-navy text-white' : 'bg-paper shadow-[inset_0_0_0_1px_#e5e8eb] hover:bg-canvas'}`}
             >
               {n}
             </button>
@@ -92,7 +92,7 @@ function Grid({ sc, min, setMin }: { sc: SchoolCalendar; min: number; setMin: (n
         </div>
       </div>
 
-      <div className="overflow-x-auto px-5 py-4 narrow:px-4">
+      <div className="overflow-x-auto px-5 py-4 narrow:px-4" tabIndex={0} role="region" aria-label="수행평가 달력 표 (옆으로 밀어 보기)">
         <div className="grid min-w-[760px] text-help" style={grid}>
           <div />
           {months.map((mo, i) => (
@@ -127,7 +127,7 @@ function Grid({ sc, min, setMin }: { sc: SchoolCalendar; min: number; setMin: (n
                 return (
                   <div key={key(w)} className={`flex items-center justify-center border-t border-line-2 py-1.5 ${hot ? 'bg-[#fdecef]' : ''}`} title={its.map((i) => `${i.written ? '[정기시험] ' : ''}${i.name} (${i.when.raw.replace(/\s+/g, ' ')})`).join('\n') || undefined}>
                     {p.length > 0 && <span className={`flex h-5 min-w-5 items-center justify-center rounded px-1 text-[12px] font-extrabold text-white ${hot ? 'bg-sev-red' : 'bg-brand-navy'}`}>{p.length > 1 ? p.length : ''}</span>}
-                    {!p.length && x.length > 0 && <span className="h-5 w-5 rounded border-2 border-brand-navy" aria-label="정기시험" />}
+                    {!p.length && x.length > 0 && <span className="h-5 w-5 rounded border-2 border-brand-navy" role="img" aria-label="정기시험" />}
                   </div>
                 );
               })}
