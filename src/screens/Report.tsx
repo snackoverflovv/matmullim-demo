@@ -1,7 +1,8 @@
 import { useState } from 'react';
+import { coverageText, reviewCoverage } from '../domain/coverage';
 import { packFor, RULE_PACKS } from '../domain/rulepacks';
 import { calendarColumns, calendarsFor, SPREAD_BASIS, type SchoolCalendar } from '../domain/school';
-import { weekLabel } from '../domain/schedule';
+import { busyWeeks, weekLabel } from '../domain/schedule';
 import { curriculumLabel, DB_SOURCES, STANDARD_COUNT } from '../domain/standards';
 import type { Severity } from '../domain/types';
 import { counts, resolvedCards, sectionLabel, type Review } from '../domain/workspace';
@@ -27,14 +28,19 @@ const hasProblem = (r: Review) => {
   return n.red + n.orange > 0;
 };
 
-export default function Report({ reviews, onBack, cover = false }: { reviews: Review[]; onBack: () => void; cover?: boolean }) {
+export default function Report({ reviews, onBack, cover = false, calendarMin }: {
+  reviews: Review[];
+  onBack: () => void;
+  cover?: boolean;
+  calendarMin: number;
+}) {
   const now = new Date();
   const [onlyProblems, setOnlyProblems] = useState(false);
   // 심각한 순 (같으면 들어온 순서)
   const sorted = reviews.map((r, i) => ({ r, i })).sort((a, b) => score(b.r) - score(a.r) || a.i - b.i).map((x) => x.r);
   const detail = cover && onlyProblems ? sorted.filter(hasProblem) : sorted;
   return (
-    <div className="flex-1 overflow-auto bg-[#eef0f3] py-6 narrow:py-4 print:overflow-visible print:bg-white print:py-0">
+    <div className="flex-1 overflow-auto bg-[#eef1f5] py-6 narrow:py-4 print:overflow-visible print:bg-white print:py-0">
       <div className="mx-auto mb-4 flex w-[860px] items-center justify-between gap-4 narrow:w-[calc(100%-24px)] narrow:flex-wrap narrow:gap-3 print:hidden">
         <button type="button" onClick={onBack} className="rounded-lg px-2 py-1 text-help font-bold text-brand-blue hover:bg-brand-blue-50">
           ← {cover ? '전체 현황' : '점검 화면'}
@@ -52,7 +58,7 @@ export default function Report({ reviews, onBack, cover = false }: { reviews: Re
         </div>
       </div>
       {cover && <CoverPage reviews={sorted} now={now} />}
-      {cover && calendarsFor(reviews).map((sc) => <CalendarPage key={sc.id} sc={sc} />)}
+      {cover && calendarsFor(reviews).map((sc) => <CalendarPage key={sc.id} sc={sc} min={calendarMin} />)}
       {detail.map((r, i) => (
         <ReportPage key={r.id} r={r} now={now} breakBefore={cover || i > 0} />
       ))}
@@ -88,8 +94,8 @@ function CoverPage({ reviews, now }: { reviews: Review[]; now: Date }) {
     { red: 0, orange: 0, gray: 0 },
   );
   const packs = [...new Set(reviews.map((r) => packFor(r.ex.context?.year)?.source).filter(Boolean))];
-  const th = 'border border-[#d1d6db] px-2 py-1.5 text-left font-bold';
-  const td = 'border border-[#d1d6db] px-2 py-1.5';
+  const th = 'border border-[#c5ced8] px-2 py-1.5 text-left font-bold';
+  const td = 'border border-[#c5ced8] px-2 py-1.5';
   return (
     <Page>
       <header className="border-b-2 border-brand-navy pb-3">
@@ -156,7 +162,7 @@ function CoverPage({ reviews, now }: { reviews: Review[]; now: Date }) {
         <tbody>
           <tr>
             {['점검자', '확인', '날짜'].map((k) => (
-              <td key={k} className="w-1/3 border border-[#d1d6db] px-3 py-3 narrow:px-2">
+              <td key={k} className="w-1/3 border border-[#c5ced8] px-3 py-3 narrow:px-2">
                 <span className="font-bold text-ink-2">{k}</span>
                 <span className="ml-2 inline-block w-[150px] border-b border-ink-3 align-bottom narrow:ml-1 narrow:w-10">&nbsp;</span>
                 {k !== '날짜' && <span className="ml-1 text-ink-3">(인)</span>}
@@ -175,12 +181,11 @@ function CoverPage({ reviews, now }: { reviews: Review[]; now: Date }) {
 }
 
 /** 위원회 심의용: 같은 학년·학기 전 교과 수행평가 달력 (요약표 '평가 시기' 칸) */
-function CalendarPage({ sc }: { sc: SchoolCalendar }) {
+function CalendarPage({ sc, min }: { sc: SchoolCalendar; min: number }) {
   const cols = calendarColumns(sc);
-  const MIN = 5;
   const per = new Map(sc.cal.weeks.map((w) => [`${w.week.m}-${w.week.w}`, w]));
-  const busy = sc.cal.weeks.filter((w) => w.perf >= MIN);
-  const cell = 'border border-[#d1d6db] text-center';
+  const busy = busyWeeks(sc.cal, min);
+  const cell = 'border border-[#c5ced8] text-center';
   return (
     <Page breakBefore>
       <header className="border-b-2 border-brand-navy pb-3">
@@ -205,7 +210,7 @@ function CalendarPage({ sc }: { sc: SchoolCalendar }) {
               {cols.map((w) => {
                 const n = per.get(`${w.m}-${w.w}`)?.perf ?? 0;
                 return (
-                  <th key={`${w.m}-${w.w}`} className={`${cell} py-1 font-extrabold ${n >= MIN ? 'bg-sev-red text-white' : n ? 'text-ink' : 'text-ink-3'}`}>
+                  <th key={`${w.m}-${w.w}`} className={`${cell} py-1 font-extrabold ${n >= min ? 'bg-sev-red text-white' : n ? 'text-ink' : 'text-ink-3'}`}>
                     {n || ''}
                   </th>
                 );
@@ -232,7 +237,7 @@ function CalendarPage({ sc }: { sc: SchoolCalendar }) {
         </table>
       </div>
       <p className="mt-3 text-[12px]">
-        <b>{busy.length ? `같은 주에 ${MIN}개 교과 이상 수행평가가 있는 주: ` : `같은 주에 ${MIN}개 교과 이상 수행평가가 있는 주는 없어요.`}</b>
+        <b>{busy.length ? `같은 주에 ${min}개 교과 이상 수행평가가 있는 주: ` : `같은 주에 ${min}개 교과 이상 수행평가가 있는 주는 없어요.`}</b>
         {busy.map((w) => `${weekLabel(w.week)}(${w.perf}개 교과)`).join(', ')}
       </p>
       <div className="mt-3 border-l-4 border-brand-navy bg-brand-blue-50 px-3 py-2 text-[12px]">
@@ -244,6 +249,7 @@ function CalendarPage({ sc }: { sc: SchoolCalendar }) {
 
 function ReportPage({ r, now, breakBefore }: { r: Review; now: Date; breakBefore: boolean }) {
   const fixed = resolvedCards(r);
+  const coverage = reviewCoverage(r);
   const cards = [...r.result.cards].sort((a, b) => ORDER.indexOf(a.severity) - ORDER.indexOf(b.severity));
   const c = r.ex.context;
   const pack = packFor(c?.year);
@@ -272,9 +278,9 @@ function ReportPage({ r, now, breakBefore }: { r: Review; now: Date; breakBefore
           <Row k="점검 기준" v={`${STD_LABEL}${pack ? ` · ${pack.source}` : ''}`} />
         </tbody>
       </table>
-      {r.ex.plan.length === 0 && (
+      {coverage !== 'full' && (
         <p className="mt-3 rounded-md bg-[#f4f1e8] px-3 py-2 text-[12.5px] text-ink">
-          이 계획서에서 평가 요약표(평가 종류·반영비율)를 읽지 못해 숫자 점검은 못 했어요. 성취기준 코드만 점검했어요.
+          {coverageText(r)}
         </p>
       )}
 
@@ -291,9 +297,9 @@ function ReportPage({ r, now, breakBefore }: { r: Review; now: Date; breakBefore
         </div>
       </div>
 
-      <h2 className="mt-6 text-[15px] font-extrabold">지적 사항 {cards.length}건</h2>
+      <h2 className="mt-6 text-[15px] font-extrabold">{coverage === 'none' && !cards.length ? '점검 불가' : `지적 사항 ${cards.length}건`}</h2>
       {cards.length === 0 ? (
-        <p className="mt-2 text-ink-2">지적 사항이 없습니다.</p>
+        coverage !== 'none' && <p className="mt-2 text-ink-2">{coverage === 'partial' ? '점검한 범위에서 지적 사항이 없습니다.' : '지적 사항이 없습니다.'}</p>
       ) : (
         <div className="narrow:overflow-x-auto">
           <table className="mt-2 w-full table-fixed border-collapse text-[12px] narrow:min-w-[600px]">
@@ -307,7 +313,7 @@ function ReportPage({ r, now, breakBefore }: { r: Review; now: Date; breakBefore
             <thead>
               <tr className="bg-canvas">
                 {['번호', '구분', '내용 · 위치', '근거', '처리'].map((h) => (
-                  <th key={h} className="border border-[#d1d6db] px-2 py-1.5 text-left font-bold">
+                  <th key={h} className="border border-[#c5ced8] px-2 py-1.5 text-left font-bold">
                     {h}
                   </th>
                 ))}
@@ -318,17 +324,17 @@ function ReportPage({ r, now, breakBefore }: { r: Review; now: Date; breakBefore
                 const [sev, str] = kindLabel(x).split(' · ');
                 return (
                   <tr key={`${x.key}-${i}`} className="break-inside-avoid align-top">
-                    <td className="border border-[#d1d6db] px-2 py-1.5 text-center font-bold">{i + 1}</td>
-                    <td className={`border border-[#d1d6db] px-2 py-1.5 font-bold ${SEVERITY[x.severity].text}`}>
+                    <td className="border border-[#c5ced8] px-2 py-1.5 text-center font-bold">{i + 1}</td>
+                    <td className={`border border-[#c5ced8] px-2 py-1.5 font-bold ${SEVERITY[x.severity].text}`}>
                       {sev}
                       {str && <div className="font-medium text-ink-3">{str}</div>}
                     </td>
-                    <td className="border border-[#d1d6db] px-2 py-1.5">
+                    <td className="border border-[#c5ced8] px-2 py-1.5">
                       <div className="font-bold">{x.title}</div>
                       {isInsertCard(x) ? <div className="text-ink-3">넣을 곳: {insertPlace(x)}</div> : x.locations[0] && <div className="text-ink-3">{locLabel(r.doc, x.emphasis?.[0] ?? x.locations[0])}</div>}
                       {x.fix && <div className="mt-0.5 text-ink-2">→ {x.fix}</div>}
                     </td>
-                    <td className="border border-[#d1d6db] px-2 py-1.5 text-ink-2">
+                    <td className="border border-[#c5ced8] px-2 py-1.5 text-ink-2">
                       {x.basis.source}
                       {x.basis.page ? ` · ${x.basis.page}` : ''}
                       {x.basis.text && (
@@ -337,7 +343,7 @@ function ReportPage({ r, now, breakBefore }: { r: Review; now: Date; breakBefore
                         </div>
                       )}
                     </td>
-                    <td className="border border-[#d1d6db] px-2 py-1.5">
+                    <td className="border border-[#c5ced8] px-2 py-1.5">
                       {r.memos[x.key] !== undefined ? (
                         <>
                           메모함<div className="text-ink-3">{r.memos[x.key]}</div>
@@ -370,17 +376,21 @@ function ReportPage({ r, now, breakBefore }: { r: Review; now: Date; breakBefore
         </>
       )}
 
-      <h2 className="mt-6 text-[15px] font-extrabold">통과한 점검 {r.result.passed.length}가지</h2>
-      <ul className="mt-2 grid grid-cols-2 gap-x-6 gap-y-1 narrow:grid-cols-1">
-        {r.result.passed.map((p, i) => (
-          <li key={`${p.rule}-${i}`} className="flex gap-1.5">
-            <span className="text-brand-green">✓</span>
-            <span>
-              <b>{p.label}</b> · <span className="text-ink-2">{p.detail}</span>
-            </span>
-          </li>
-        ))}
-      </ul>
+      {r.result.passed.length > 0 && (
+        <>
+          <h2 className="mt-6 text-[15px] font-extrabold">통과한 점검 {r.result.passed.length}가지</h2>
+          <ul className="mt-2 grid grid-cols-2 gap-x-6 gap-y-1 narrow:grid-cols-1">
+            {r.result.passed.map((p, i) => (
+              <li key={`${p.rule}-${i}`} className="flex gap-1.5">
+                <span className="text-brand-green">✓</span>
+                <span>
+                  <b>{p.label}</b> · <span className="text-ink-2">{p.detail}</span>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
 
       <footer className="mt-8 border-t border-line pt-3 text-[11.5px] text-ink-3">
         이 결과는 교과협의회·학업성적관리위원회 검토 전 사전 점검입니다. 빨강(확인된 오류)은 문서 값으로 확인한 사실이고, 주황·회색은 지침 원문과 함께 교사가 판단할 사항입니다. 학교 학업성적관리규정을 함께 확인하세요.
@@ -395,8 +405,8 @@ const clip = (t: string) => (t.length > 120 ? `${t.slice(0, 118)}…` : t);
 function Row({ k, v }: { k: string; v: string }) {
   return (
     <tr>
-      <th className="w-32 border border-[#d1d6db] bg-canvas px-2 py-1.5 text-left font-bold narrow:w-24">{k}</th>
-      <td className="border border-[#d1d6db] px-2 py-1.5">{v}</td>
+      <th className="w-32 border border-[#c5ced8] bg-canvas px-2 py-1.5 text-left font-bold narrow:w-24">{k}</th>
+      <td className="border border-[#c5ced8] px-2 py-1.5">{v}</td>
     </tr>
   );
 }

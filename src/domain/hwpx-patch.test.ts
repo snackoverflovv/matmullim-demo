@@ -5,6 +5,7 @@ import { SAMPLES } from '../fixtures';
 import { parseHwpx } from './hwpx';
 import { writeHwpx } from './hwpx-writer';
 import { patchHwpx, type CellEdit } from './hwpx-patch';
+import { applyQuickFix, reviewsFor, setCellText } from './workspace';
 import type { ParsedDocument } from './types';
 
 /** 바꾼 칸 말고는 모두 같은지 본다. expected: "표,행,열" → 기대 글자 */
@@ -87,6 +88,45 @@ describe('HWPX 칸 고치기 (patchHwpx)', () => {
     '<hp:linesegarray><hp:lineseg textpos="0" vertpos="0" horzsize="100" flags="1"/></hp:linesegarray></hp:p>';
   const untouched =
     '<hp:p><hp:run charPrIDRef="3"><hp:t>다른 문단</hp:t></hp:run><hp:linesegarray><hp:lineseg textpos="0" vertpos="999" horzsize="100" flags="1"/></hp:linesegarray></hp:p>';
+
+  it('정보 예시의 기본점수 옆 병합 빈칸 입력과 기존 바로 고치기를 함께 저장한다', async () => {
+    const name = '정보_2학년_2학기_점검전.hwpx';
+    const src = readFileSync(`public/samples/v2/${name}`);
+    const before = await parseHwpx(src, name, 'plan');
+    const [review] = reviewsFor({ id: 'sample', kind: 'hwpx', name, bytes: Uint8Array.from(src).buffer, doc: before });
+    const ref = { doc: 'plan' as const, table: 12, row: 18, col: 1 };
+    expect(before.tables[12].rows[18].slice(0, 2)).toEqual(['기본점수', '']);
+    const inserted = setCellText(review, ref, '기본점수 확인');
+    const edited = setCellText(inserted, ref, '기본점수 확인 완료');
+    const fixed = applyQuickFix(edited, edited.result.cards.find((c) => c.key === 'J5-old:[9정02-01]')!);
+    const { bytes, applied, skipped } = await patchHwpx(src, fixed.edits);
+    expect(skipped).toEqual([]);
+    expect(applied).toHaveLength(3);
+    const after = await parseHwpx(bytes, name, 'plan');
+    expect(after.tables[12].rows[18][1]).toBe('기본점수 확인 완료');
+    expect(after.tables[2].rows[1][3]).toContain('실생활의 데이터가 디지털 형태로 변환되어');
+    expect(after.tables).toEqual(fixed.doc.tables);
+    expectMimetypeFirstStored(bytes);
+  });
+
+  it('빈칸의 서식을 보존하고 특수문자를 그대로 저장하며 중복 삽입은 건너뛴다', async () => {
+    const src = await zipOf(sec(cell('<hp:p><hp:run charPrIDRef="7"><hp:t/></hp:run><hp:linesegarray/></hp:p>')));
+    const edit = { table: 0, row: 0, col: 0, from: '', to: '발표 <자료> & 의견' };
+    const { bytes, applied, skipped } = await patchHwpx(src, [edit, { ...edit, to: '중복 입력' }]);
+    expect(applied).toEqual([edit]);
+    expect(skipped).toHaveLength(1);
+    expect(await sectionXml(bytes)).toContain('<hp:run charPrIDRef="7"><hp:t>발표 &lt;자료');
+    expect(await sectionXml(bytes)).not.toContain('linesegarray');
+    expect((await parseHwpx(bytes, 'x', 'plan')).tables[0].rows[0][0]).toBe(edit.to);
+  });
+
+  it('글 대신 도형이 있는 칸에는 내용을 덧쓰지 않는다', async () => {
+    const src = await zipOf(sec(cell('<hp:p><hp:run><hp:pic/></hp:run></hp:p>')));
+    const { bytes, applied, skipped } = await patchHwpx(src, [{ table: 0, row: 0, col: 0, from: '', to: '신규' }]);
+    expect(applied).toEqual([]);
+    expect(skipped).toHaveLength(1);
+    expect(await sectionXml(bytes)).toBe(await sectionXml(src));
+  });
 
   it('서식이 다른 두 run에 걸친 글자를 바꾸면 첫 hp:t에 넣고 뒤 hp:t에서는 지운다', async () => {
     const src = await zipOf(sec(cell(twoRuns + untouched)));

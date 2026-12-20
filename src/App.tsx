@@ -2,6 +2,8 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { trySample, tryView } from './deeplink';
 import { parseHwpx } from './domain/hwpx';
 import { isPdf, parsePdf } from './domain/pdf-text';
+import { coverageText, hasPdfText, reviewCoverage, unreadablePdfMessage } from './domain/coverage';
+import { exportWarning } from './domain/export-status';
 import { parseDocx, parseOdt, parseXlsx, zipKind } from './domain/office';
 import { runChecks } from './domain/rules';
 import type { Card, CellRef } from './domain/types';
@@ -57,7 +59,8 @@ async function readSource(name: string, buf: ArrayBuffer): Promise<Source> {
   } catch {
     throw new ReadFail(kind === 'pdf' ? 'PDF를 열지 못했어요' : kind === 'hwp' ? 'HWP 파일을 열지 못했어요 (암호가 걸려 있는지 확인해 주세요)' : `${KIND_LABEL[kind]} 파일을 열지 못했어요`);
   }
-  if (!doc.tables.length) throw new ReadFail(kind === 'pdf' ? '표를 찾지 못했어요 (스캔한 PDF는 글자를 읽을 수 없어요)' : '표를 찾지 못했어요');
+  if (kind === 'pdf' && !hasPdfText(doc)) throw new ReadFail(unreadablePdfMessage);
+  if (!doc.tables.length) throw new ReadFail('표를 찾지 못했어요');
   const keep = kind === 'hwpx' || kind === 'docx';
   return { id: `f${++seq}`, name, kind, bytes: keep ? buf : new ArrayBuffer(0), doc, fp: fingerprint(buf) };
 }
@@ -102,9 +105,11 @@ function summaryText(rs: Review[]): string {
   const lines = [`[맞물림 점검 결과] ${rs[0]?.source.name ?? ''}`, ''];
   for (const r of rs) {
     lines.push(`■ ${r.ex.context?.subject ?? ''} ${r.ex.context?.grades.length ? `(${r.ex.context.grades.join('·')}학년)` : ''}`.trim());
-    for (const e of r.edits) lines.push(`  ✓ 고침 · ${locLabel(r.doc, { doc: 'plan', table: e.table, row: e.row, col: e.col })}: "${e.from}" → "${e.to}"`);
+    const coverage = reviewCoverage(r);
+    if (coverage !== 'full') lines.push(`  ${coverageText(r)}`);
+    for (const e of r.edits) lines.push(`  ✓ 화면에서 수정 · ${locLabel(r.doc, { doc: 'plan', table: e.table, row: e.row, col: e.col })}: "${e.from}" → "${e.to}"`);
     for (const c of r.result.cards.filter((x) => x.severity !== 'yellow')) lines.push(`  □ ${c.title}${c.fix ? ` (${c.fix})` : ''}`);
-    if (!r.edits.length && !r.result.cards.some((x) => x.severity !== 'yellow')) lines.push('  지적 없음');
+    if (coverage === 'full' && !r.edits.length && !r.result.cards.some((x) => x.severity !== 'yellow')) lines.push('  지적 없음');
     lines.push('');
   }
   return lines.join('\n');
@@ -117,6 +122,7 @@ const orderReviews = (rs: Review[], order: string[]) => {
 
 /** 예시 문서 (public/samples/v2). 배포 경로가 붙어도 열리게 BASE_URL 기준 */
 const sampleItem = (file: string) => ({
+  sample: true,
   name: file.split('/').pop()!,
   buf: async () => {
     const res = await fetch(`${import.meta.env.BASE_URL}samples/v2/${file}`);
@@ -166,17 +172,20 @@ export default function App() {
   const [order, setOrder] = useState<string[]>([]);
   const [stats, setStats] = useState<LoadStats | null>(null);
   const [notice, setNotice] = useState<LoadNotice | null>(null);
-  const [recent, setRecent] = useState<{ name: string; at: Date; red: number; orange: number; sections: number }[]>([]);
+  const [recent, setRecent] = useState<{ name: string; at: Date; red: number; orange: number; sections: number; limited: boolean }[]>([]);
 
   const review = useMemo(() => reviews.find((r) => r.id === current) ?? null, [reviews, current]);
   const [appendNext, setAppendNext] = useState(false);
   const [overviewSticky, setOverviewSticky] = useState(false);
   const [view, setView] = useState<OverviewView>(() => tryView(window.location.search) ?? 'list');
+  const [calendarMin, setCalendarMin] = useState(5);
+  // 파일 이름이 예시와 같아도 업로드한 자료나 혼합 세션은 초기화하지 않는다.
+  const [sampleSession, setSampleSession] = useState<{ id: string; view: OverviewView } | null>(null);
   const multi = reviews.length > 1 || overviewSticky;
 
   /** 포스터 바로가기로 처음 열 때는 기록을 쌓지 않는다 */
   const replaceNext = useRef(false);
-  const load = async (items: { name: string; buf: () => Promise<ArrayBuffer> }[], append = false) => {
+  const load = async (items: { name: string; buf: () => Promise<ArrayBuffer>; sample?: boolean }[], append = false) => {
     setError(undefined);
     const t0 = performance.now();
     const out: Review[] = [];
@@ -208,7 +217,7 @@ export default function App() {
         out.push(...rs);
         readCount++;
         setRecent((xs) => [
-          { name: it.name, at: new Date(), red: rs.reduce((n, r) => n + counts(r).red, 0), orange: rs.reduce((n, r) => n + counts(r).orange, 0), sections: rs.length },
+          { name: it.name, at: new Date(), red: rs.reduce((n, r) => n + counts(r).red, 0), orange: rs.reduce((n, r) => n + counts(r).orange, 0), sections: rs.length, limited: rs.some((r) => reviewCoverage(r) !== 'full') },
           ...xs,
         ]);
       } catch (e) {
@@ -225,6 +234,14 @@ export default function App() {
       return;
     }
     const next = append ? [...reviews, ...out] : out;
+    const singleSample = !append && items.length === 1 && items[0].sample;
+    const initialView = replaceNext.current ? tryView(window.location.search) ?? 'list' : 'list';
+    setSampleSession(singleSample ? { id: out[0].source.id, view: initialView } : null);
+    setFromPoster(!!singleSample && replaceNext.current);
+    if (!append) {
+      setCalendarMin(5);
+      setView(initialView);
+    }
     setReviews(next);
     setOrder((o) => (append ? [...o, ...orderOf(out)] : orderOf(out)));
     setStats((st) => ({
@@ -242,12 +259,11 @@ export default function App() {
   };
 
   const onFiles = (files: File[]) => {
-    setFromPoster(false);
     return load(files.map((f) => ({ name: f.name, buf: () => f.arrayBuffer() })), appendNext && reviews.length > 0);
   };
   const onSample = (s: SampleEntry) => load([sampleItem(s.file)], appendNext && reviews.length > 0);
 
-  // 포스터 QR 바로가기 (?try=info · ?try=all): 예시 문서를 바로 연다. 모르는 값이면 올리기 화면 그대로
+  // 포스터 QR 바로가기 (?try=info · ?try=all · ?try=cal): 예시 문서를 바로 연다.
   const [opening, setOpening] = useState(() => trySample(window.location.search));
   const opened = useRef(false);
   // 포스터 QR로 들어온 사람에게 지금 보는 문서가 예시라는 것을 알린다 (자기 파일을 올리면 사라짐)
@@ -255,7 +271,11 @@ export default function App() {
   useEffect(() => {
     if (!opening || opened.current) return;
     opened.current = true;
-    load([sampleItem(opening)]).finally(() => setOpening(null));
+    replaceNext.current = true;
+    load([sampleItem(opening)]).finally(() => {
+      replaceNext.current = false;
+      setOpening(null);
+    });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 고친 내용은 이 창에만 있다: 닫거나 새로 고치기 전에 묻는다
@@ -291,27 +311,38 @@ export default function App() {
   };
 
   /** 고친 파일 (HWPX·Word는 원본 서식 그대로, 나머지는 수정 목록 글) */
-  const buildOutput = async (r: Review): Promise<{ name: string; data: BlobPart; type: string }> => {
+  const buildOutput = async (r: Review): Promise<{ name: string; data: BlobPart; type: string } | null> => {
     const base = r.source.name.replace(/\.(hwpx|hwp|pdf|docx|xlsx|odt)$/i, '');
     // 같은 파일의 다른 교과에서 고친 것까지 한 번에
     const sameFile = reviews.filter((x) => x.source.id === r.source.id);
     const edits = sameFile.flatMap((x) => x.edits);
-    if (r.source.kind === 'hwpx' && edits.length) {
-      const { patchHwpx } = await import('./domain/hwpx-patch');
-      const out = await patchHwpx(r.source.bytes, edits);
-      return { name: `${base}_맞물림수정.hwpx`, data: out.bytes, type: 'application/hwp+zip' };
+    const kind = r.source.kind;
+    if ((kind === 'hwpx' || kind === 'docx') && edits.length) {
+      try {
+        const patch = kind === 'hwpx'
+          ? (await import('./domain/hwpx-patch')).patchHwpx
+          : (await import('./domain/office-patch')).patchDocx;
+        const out = await patch(r.source.bytes, edits);
+        const warning = exportWarning(out);
+        if (warning && !window.confirm(warning)) return null;
+        if (out.applied.length) {
+          return {
+            name: `${base}_${warning ? '일부반영' : '맞물림수정'}.${kind}`,
+            data: out.bytes,
+            type: kind === 'hwpx' ? 'application/hwp+zip' : 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+          };
+        }
+      } catch {
+        if (!window.confirm('수정본을 만들지 못했어요. 화면의 수정 내용은 남아 있어요. 대신 점검 목록을 TXT로 받을까요?')) return null;
+      }
     }
-    if (r.source.kind === 'docx' && edits.length) {
-      const { patchDocx } = await import('./domain/office-patch');
-      const out = await patchDocx(r.source.bytes, edits);
-      return { name: `${base}_맞물림수정.docx`, data: out.bytes, type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' };
-    }
-    return { name: `${base}_수정목록.txt`, data: summaryText(sameFile), type: 'text/plain;charset=utf-8' };
+    return { name: `${base}_${edits.length ? '수정목록' : '점검목록'}.txt`, data: summaryText(sameFile), type: 'text/plain;charset=utf-8' };
   };
 
   const onDownload = async () => {
     if (!review) return;
     const o = await buildOutput(review);
+    if (!o) return;
     download(o.name, o.data, o.type);
   };
 
@@ -319,6 +350,7 @@ export default function App() {
   const onShareFile = async (): Promise<'shared' | 'downloaded' | 'cancelled'> => {
     if (!review) return 'cancelled';
     const o = await buildOutput(review);
+    if (!o) return 'cancelled';
     const file = new File([o.data], o.name, { type: o.type.includes('hwp') ? 'application/octet-stream' : o.type });
     if (navigator.canShare?.({ files: [file] })) {
       try {
@@ -363,10 +395,33 @@ export default function App() {
   enabledRef.current = enabled;
   const narrow = useNarrow();
   /** 휴대폰에서 '문서 전체 보기'를 고르면 기존 표 화면으로 */
-  const [whole, setWhole] = useState(false);
+  // 기본 경로에서는 표와 단계 번호를 보여 주고, 포스터 QR로 들어오면 휴대폰 카드부터 연다.
+  const [whole, setWhole] = useState(true);
   const [compareCode, setCompareCode] = useState<string | undefined>();
-  useEffect(() => setWhole(false), [current]);
+  useEffect(() => setWhole(!fromPoster || multi), [current, fromPoster, multi]);
   const focus = step === 'review' && !!review && narrow && !whole;
+  const isDemo = sampleSession && review && reviews.every((r) => r.source.id === sampleSession.id);
+  const restartSample = () => {
+    if (!isDemo || !sampleSession || !review || busy) return;
+    const changed = reviews.some((r) => r.edits.length || r.input.links.length || Object.keys(r.memos).length);
+    if (changed && !window.confirm('예시에서 수정한 내용과 메모를 지우고 처음부터 다시 체험할까요?')) return;
+    // 편집은 사본에만 적용되므로 처음 읽은 예시를 그대로 재사용할 수 있다.
+    const source = { ...review.source, id: `f${++seq}` };
+    const fresh = reviewsFor(source);
+    setSampleSession({ ...sampleSession, id: source.id });
+    setReviews(fresh);
+    setCurrent(fresh[0].id);
+    setOrder(orderOf(fresh));
+    setView(sampleSession.view);
+    setCalendarMin(5);
+    setWhole(!fromPoster || multi);
+    setAppendNext(false);
+    setReportAll(false);
+    setNotice(null);
+    setError(undefined);
+    setCompareCode(undefined);
+    setStep(fresh.length > 1 ? 'overview' : 'review', true);
+  };
   const openCompare = (code?: string) => {
     setCompareCode(code);
     setStep('compare');
@@ -385,9 +440,12 @@ export default function App() {
           }}
         />
       </div>
-      {fromPoster && step !== 'upload' && step !== 'compare' && !focus && (
-        <div className="flex items-center justify-center gap-3 border-b border-line bg-brand-blue-50 px-4 py-2 text-help text-ink-2 print:hidden">
-          <span className="whitespace-nowrap">팀이 만든 예시 계획서예요</span>
+      {isDemo && step !== 'upload' && step !== 'compare' && !focus && (
+        <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 border-b border-line bg-brand-blue-50 px-4 py-2 text-help text-ink-2 print:hidden">
+          <span className="whitespace-nowrap">{fromPoster ? '팀이 만든 예시 계획서예요' : '예시 계획서'}</span>
+          <button type="button" className="whitespace-nowrap font-bold text-brand-blue hover:underline" onClick={restartSample}>
+            다시 체험
+          </button>
           <button
             type="button"
             className="whitespace-nowrap font-bold text-brand-blue hover:underline"
@@ -398,9 +456,9 @@ export default function App() {
           >
             내 파일 올리기
           </button>
-          <button type="button" aria-label="예시 안내 닫기" className="px-1 text-ink-3 hover:text-ink" onClick={() => setFromPoster(false)}>
+          {fromPoster && <button type="button" aria-label="예시 안내 접기" className="px-1 text-ink-3 hover:text-ink" onClick={() => setFromPoster(false)}>
             ✕
-          </button>
+          </button>}
         </div>
       )}
       <main className="flex min-h-0 flex-1 flex-col print:block">
@@ -410,6 +468,8 @@ export default function App() {
         {step === 'overview' && (
           <Overview
             reviews={reviews}
+            calendarMin={calendarMin}
+            onCalendarMinChange={setCalendarMin}
             onOpen={(id) => {
               setCurrent(id);
               setStep('review');
@@ -436,6 +496,7 @@ export default function App() {
             key={review.id}
             review={review}
             fromPoster={fromPoster}
+            onRestart={isDemo ? restartSample : undefined}
             onQuickFix={onQuickFix}
             onWhole={() => setWhole(true)}
             onUpload={() => {
@@ -469,13 +530,14 @@ export default function App() {
               setStep('report');
             }}
             onDownload={onDownload}
+            fileEdited={reviews.some((r) => r.source.id === review.source.id && r.edits.length > 0)}
             onBack={multi ? () => setStep('overview') : narrow ? () => setWhole(false) : undefined}
             backLabel={multi ? undefined : '한 장씩 보기'}
             onCompare={openCompare}
           />
         )}
         {step === 'map' && review && <AlignmentMap input={review.input} onToggle={onToggleLink} onResults={() => setStep('review')} lastLinked={null} />}
-        {step === 'report' && review && <Report reviews={reportAll ? orderReviews(reviews, order) : [review]} cover={reportAll} onBack={() => setStep(reportAll ? 'overview' : 'review')} />}
+        {step === 'report' && review && <Report reviews={reportAll ? orderReviews(reviews, order) : [review]} cover={reportAll} calendarMin={calendarMin} onBack={() => setStep(reportAll ? 'overview' : 'review')} />}
         </Suspense>
       </main>
     </div>

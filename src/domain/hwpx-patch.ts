@@ -1,6 +1,6 @@
 // HWPX 칸 고치기: 원본 zip을 그대로 두고, 지정한 표 칸 글자 안의 from을 to로 바꾼다.
-// 표·칸 번호는 parseHwpx(hwpx.ts)와 똑같은 순회로 센다. 서식(hp:run, charPrIDRef 등)과 XML 구조는 건드리지 않고
-// hp:t 안의 텍스트 노드 값만 바꾼다. 고친 section XML만 다시 직렬화하고, 나머지 파일은 원래 압축 바이트 그대로 둔다.
+// 표·칸 번호는 parseHwpx(hwpx.ts)와 똑같은 순회로 센다. 기존 서식을 유지하고 빈칸에만 필요한 글자 요소를 추가한다.
+// 고친 section XML만 다시 직렬화하고, 나머지 파일은 원래 압축 바이트 그대로 둔다.
 import JSZip from 'jszip';
 import { DOMParser, XMLSerializer } from '@xmldom/xmldom';
 
@@ -17,17 +17,25 @@ export type PatchResult = {
 export type XNode = {
   nodeType: number;
   localName: string;
+  namespaceURI: string | null;
+  prefix: string | null;
   childNodes: ArrayLike<XNode> & { length: number };
   parentNode: XNode | null;
   ownerDocument: XDoc;
   getAttribute(n: string): string | null;
+  setAttribute(n: string, value: string): void;
+  appendChild(n: XNode): XNode;
   replaceChild(n: XNode, old: XNode): XNode;
   removeChild(old: XNode): XNode;
   data: string;
   nodeValue: string | null;
   length: number;
 };
-export type XDoc = { documentElement: XNode; createTextNode(s: string): XNode };
+export type XDoc = {
+  documentElement: XNode;
+  createTextNode(s: string): XNode;
+  createElementNS(ns: string | null, name: string): XNode;
+};
 
 const ELEMENT = 1;
 const TEXT = 3;
@@ -74,7 +82,6 @@ export function paraOf(p: XNode): Para {
   return { raw, segs, text: raw.trim() };
 }
 
-const cellParas = (tc: XNode): Para[] => kids(kids(tc, 'subList')[0] ?? tc, 'p').map(paraOf);
 const cellText = (paras: Para[]) => paras.map((p) => p.text).filter(Boolean).join('\n');
 
 /** parseTable과 같은 규칙으로 (행,열) → hp:tc. 같은 칸에 두 tc가 오면 뒤의 것이 이긴다(파서도 덮어쓴다). */
@@ -175,6 +182,38 @@ export function replaceRange({ segs }: Para, start: number, end: number, to: str
   });
 }
 
+/** 기존 글자는 찾아 바꾸고 빈칸은 첫 문단의 서식을 그대로 쓴다. 적용하지 못하면 그 이유를 반환한다. */
+export function patchCell(paragraphs: XNode[], edit: CellEdit, format: 'hwpx' | 'docx'): string | undefined {
+  const paras = paragraphs.map(paraOf);
+  if (edit.from) {
+    const hit = locate(paras, edit.from);
+    if ('reason' in hit) return hit.reason;
+    replaceRange(hit.para, hit.start, hit.end, edit.to);
+    return;
+  }
+
+  // 빈 문자열은 모든 글자에 일치하므로, 실제로 비어 있는 칸에서만 삽입을 허용한다.
+  if (cellText(paras)) return '빈칸에 글자가 이미 있음';
+  if (!edit.to.trim()) return '입력한 글자가 공백뿐임';
+  if (/[\r\n\t]/.test(edit.to)) return '빈칸에는 한 줄의 글자만 저장할 수 있음';
+  const p = paragraphs[0];
+  if (!p) return '글자를 넣을 문단이 없음';
+  const runName = format === 'hwpx' ? 'run' : 'r';
+  const extra = format === 'hwpx' ? 'linesegarray' : 'pPr';
+  if (kids(p).some((n) => n.localName !== runName && n.localName !== extra)) return '일반 문단이 아닌 빈칸';
+  const runs = kids(p, runName);
+  if (runs.some((r) => kids(r).some((n) => n.localName !== 't' && n.localName !== 'rPr'))) return '다른 요소가 있는 빈칸';
+  const make = (name: string) => p.ownerDocument.createElementNS(p.namespaceURI, p.prefix ? `${p.prefix}:${name}` : name);
+  const run = runs[0] ?? make(runName);
+  if (!runs.length) {
+    if (format === 'hwpx') run.setAttribute('charPrIDRef', '0');
+    p.appendChild(run);
+  }
+  const text = kids(run, 't')[0] ?? run.appendChild(make('t'));
+  text.appendChild(p.ownerDocument.createTextNode(edit.to));
+  if (format === 'hwpx') dropLineSegs(text);
+}
+
 // ---------- zip ----------
 
 const STORE_MAGIC = '\x00\x00';
@@ -216,21 +255,20 @@ export async function patchHwpx(data: ArrayBuffer | Uint8Array, edits: CellEdit[
   for (const edit of edits) {
     const t = tables[edit.table];
     if (!t) {
-      skipped.push({ edit, reason: `표 ${edit.table}이(가) 없음` });
+      skipped.push({ edit, reason: '원본에서 해당 표를 찾지 못했어요.' });
       continue;
     }
     t.cells ??= cellMap(t.tbl);
     const tc = t.cells.get(`${edit.row},${edit.col}`);
     if (!tc) {
-      skipped.push({ edit, reason: `칸 (${edit.row},${edit.col})이(가) 없음 (병합으로 가려졌거나 범위 밖)` });
+      skipped.push({ edit, reason: '병합된 칸의 일부이거나 표 범위 밖이라 반영할 수 없어요.' });
       continue;
     }
-    const hit = locate(cellParas(tc), edit.from);
-    if ('reason' in hit) {
-      skipped.push({ edit, reason: hit.reason });
+    const reason = patchCell(kids(kids(tc, 'subList')[0] ?? tc, 'p'), edit, 'hwpx');
+    if (reason) {
+      skipped.push({ edit, reason });
       continue;
     }
-    replaceRange(hit.para, hit.start, hit.end, edit.to);
     t.sec.dirty = true;
     applied.push(edit);
   }

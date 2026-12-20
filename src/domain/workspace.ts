@@ -70,7 +70,7 @@ export function editCells(review: Review, changes: { ref: CellRef; from: string;
     if (!row || row[ref.col] === undefined) continue;
     const cell = row[ref.col];
     if (!cell.includes(from)) continue;
-    row[ref.col] = cell.replace(from, to);
+    row[ref.col] = cell.replace(from, () => to);
     edits.push({ table: ref.table, row: ref.row, col: ref.col, from, to, cardKey, at: Date.now() });
   }
   if (!edits.length) return review;
@@ -92,6 +92,7 @@ export function applyQuickFix(review: Review, card: Card): Review {
 export function setCellText(review: Review, ref: CellRef, next: string): Review {
   const cur = review.doc.tables[ref.table]?.rows[ref.row]?.[ref.col] ?? '';
   if (cur === next) return review;
+  if (!cur) return editCells(review, [{ ref, from: '', to: next }]);
   let a = 0;
   while (a < cur.length && a < next.length && cur[a] === next[a]) a++;
   let b = 0;
@@ -102,9 +103,9 @@ export function setCellText(review: Review, ref: CellRef, next: string): Review 
   const from = cur.slice(a, cur.length - b);
   const to = next.slice(a, next.length - b);
   if (!from) {
-    // 순수 삽입: 앞 낱말을 붙잡아 바꾼다
-    const anchor = cur.slice(Math.max(0, a - 6), a);
-    return editCells(review, [{ ref, from: anchor + '', to: anchor + to }]);
+    // 맨 앞에 덧붙이는 경우에도 원래 글자를 함께 기록해 빈칸 입력과 구별한다.
+    const anchor = a ? cur.slice(Math.max(0, a - 6), a) : cur.slice(0, 6);
+    return editCells(review, [{ ref, from: anchor, to: a ? anchor + to : to + anchor }]);
   }
   return editCells(review, [{ ref, from, to }]);
 }

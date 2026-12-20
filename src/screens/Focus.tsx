@@ -1,17 +1,17 @@
 // 휴대폰 점검 화면: 지적을 한 장씩. 무엇이 문제인지 → 내 문서의 그 문장(교정지) → 근거 → 고치기.
 // 포스터 QR로 들어온 사람이 30초 안에 "무엇을, 왜, 어떻게"를 보고 직접 한 번 고쳐 보게 하는 화면이다.
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { coverageText, reviewCoverage } from '../domain/coverage';
 import { curriculumLabel } from '../domain/standards';
 import type { Card, RuleId, Severity } from '../domain/types';
 import { counts, type Review as R } from '../domain/workspace';
 import { SEVERITY } from '../ui/helpers';
 import { Icon } from '../ui/primitives';
-import { isInsertCard } from './cardInfo';
 import { BasisLine, placeOf, Proof } from './Proof';
 
 const ORDER: Severity[] = ['red', 'orange', 'gray', 'yellow'];
-/** 보던 자리 (화면을 오가도 유지, 새로 고침하면 사라짐) */
-const POS = new Map<string, { at: number; done: boolean }>();
+/** 재점검 중에는 유지되는 최초 카드 배열에만 위치를 연결한다. 예시를 다시 열면 첫 카드부터 시작한다. */
+const POS = new WeakMap<Card[], { at: number; done: boolean }>();
 const FIRST: RuleId[] = ['J5', 'J4', 'J12', 'J13', 'J7', 'J14', 'J16'];
 /** 지적 순서: 심각한 순, 같은 심각도에서는 바로 고칠 수 있는 것과 보면 바로 아는 것(문장·코드)을 먼저 */
 export const cardPriority = (c: Card) => ORDER.indexOf(c.severity) * 100 + (c.replace ? 0 : 50) + (FIRST.indexOf(c.rule) < 0 ? 9 : FIRST.indexOf(c.rule));
@@ -40,6 +40,7 @@ type Props = {
   /** 표 전체로 보기 (기존 문서 화면) */
   onWhole: () => void;
   onUpload: () => void;
+  onRestart?: () => void;
   onBack?: () => void;
   onCompare: (code?: string) => void;
   /** 공유 창으로 고친 파일 보내기 (못 하면 내려받기) */
@@ -48,41 +49,67 @@ type Props = {
   onShareText: () => Promise<'shared' | 'copied' | 'cancelled'>;
 };
 
-export default function Focus({ review, fromPoster, onQuickFix, onWhole, onUpload, onBack, onCompare, onShareFile, onShareText }: Props) {
+/** 최초 지적이 사라져도 직접 수정으로 다른 값이 들어갔다면 제안한 값이 반영됐다고 단정하지 않는다. */
+function resolvedInfo(review: R, card: Card) {
+  const fallback = { title: `${TOPIC[card.rule]} 관련 지적이 해소됐어요`, next: '문서 전체 보기에서 수정한 내용을 확인하세요.', showProof: false };
+  const to = card.replace?.to;
+  if (!to || !review.edits.some((e) => e.cardKey === card.key && e.to === to && review.doc.tables[e.table]?.rows[e.row]?.[e.col]?.includes(to))) return fallback;
+  if (card.rule === 'J5') {
+    const cur = review.ex.context?.curriculum;
+    const label = cur === '2015' || cur === '2022' ? curriculumLabel(cur) : '고시';
+    return { title: `${label} 원문을 반영했어요`, next: '평가 요소가 새 성취기준과 맞는지 확인하세요.', showProof: true };
+  }
+  if (card.rule === 'J4') {
+    return { title: `성취기준 코드를 ${to}로 고쳤어요`, next: '수정한 코드와 성취기준 문장이 서로 맞는지 확인하세요.', showProof: true };
+  }
+  if (card.rule === 'J12') {
+    const rows = review.input.plan.filter((a) => a.source.table === card.locations[0]?.table);
+    const sum = rows.reduce((n, a) => n + (a.weightPercent ?? 0), 0);
+    if (rows.every((a) => !a.incomplete && a.weightPercent !== undefined) && Math.abs(sum - 100) < 1e-9) {
+      return { title: '반영비율 합계를 100%로 고쳤어요', next: '각 평가 영역의 반영비율이 계획대로인지 확인하세요.', showProof: true };
+    }
+  }
+  return fallback;
+}
+
+export default function Focus({ review, fromPoster, onQuickFix, onWhole, onUpload, onRestart, onBack, onCompare, onShareFile, onShareText }: Props) {
   // 처음 점검 때 카드 순서를 고정해 두고, 고친 카드는 자리에 남겨 '고침'으로 보인다
+  const live = useMemo(() => new Map(review.result.cards.map((c) => [c.key, c])), [review.result.cards]);
   const deck = useMemo(() => {
     // 심각한 순, 같은 심각도에서는 바로 고칠 수 있는 것과 보면 바로 아는 것(문장·코드)을 먼저
     const first = [...review.initial].sort((a, b) => cardPriority(a) - cardPriority(b));
     const seen = new Set(first.map((c) => c.key));
-    return [...first, ...review.result.cards.filter((c) => !seen.has(c.key))];
-  }, [review.initial, review.result.cards]);
-  const live = useMemo(() => new Map(review.result.cards.map((c) => [c.key, c])), [review.result.cards]);
-  const [at, setAtState] = useState(() => POS.get(review.source.id + review.id)?.at ?? 0);
-  const [done, setDoneState] = useState(() => POS.get(review.source.id + review.id)?.done ?? false);
+    return [...first.map((c) => live.get(c.key) ?? c), ...review.result.cards.filter((c) => !seen.has(c.key))];
+  }, [review.initial, review.result.cards, live]);
+  const [position, setAtState] = useState(() => POS.get(review.initial)?.at ?? 0);
+  const at = Math.max(0, Math.min(position, deck.length - 1));
+  const [done, setDoneState] = useState(() => POS.get(review.initial)?.done ?? false);
   // 다른 화면(성취기준 나란히 보기 등)에 다녀와도 보던 자리로
   // 카드를 넘길 때마다 브라우저 기록에 남긴다: 휴대폰 '뒤로'가 이전 카드로 가게
   const setAt = (v: number) => {
     setAtState(v);
     setDoneState(false);
-    POS.set(review.source.id + review.id, { at: v, done: false });
-    window.history.pushState({ step: 'review', card: v }, '', `${window.location.pathname}${window.location.search}#review/${v + 1}`);
+    POS.set(review.initial, { at: v, done: false });
+    window.history.pushState({ step: 'review', sourceId: review.source.id, card: v }, '', `${window.location.pathname}${window.location.search}#review/${v + 1}`);
   };
   const setDone = (v: boolean) => {
     setDoneState(v);
-    POS.set(review.source.id + review.id, { at, done: v });
-    if (v) window.history.pushState({ step: 'review', card: at, done: true }, '', `${window.location.pathname}${window.location.search}#review/done`);
+    POS.set(review.initial, { at, done: v });
+    if (v) window.history.pushState({ step: 'review', sourceId: review.source.id, card: at, done: true }, '', `${window.location.pathname}${window.location.search}#review/done`);
   };
   useEffect(() => {
     const onPop = (e: PopStateEvent) => {
       if (e.state?.step !== 'review') return;
-      const c = typeof e.state.card === 'number' ? e.state.card : 0;
+      const sameSource = e.state.sourceId === review.source.id;
+      const c = sameSource && typeof e.state.card === 'number' ? e.state.card : 0;
+      const showSummary = sameSource && !!e.state.done;
       setAtState(c);
-      setDoneState(!!e.state.done);
-      POS.set(review.source.id + review.id, { at: c, done: !!e.state.done });
+      setDoneState(showSummary);
+      POS.set(review.initial, { at: c, done: showSummary });
     };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
-  }, [review.id, review.source.id]);
+  }, [review.initial, review.source.id]);
   const [toast, setToast] = useState<string | null>(null);
   const top = useRef<HTMLDivElement>(null);
   const n = counts(review);
@@ -91,9 +118,9 @@ export default function Focus({ review, fromPoster, onQuickFix, onWhole, onUploa
   const patchable = review.source.kind === 'hwpx' || review.source.kind === 'docx';
   const fixedCount = deck.length - open.length;
 
-  const card = deck[Math.min(at, deck.length - 1)];
-  const current = card ? (live.get(card.key) ?? card) : undefined;
+  const card = deck[at];
   const isFixed = !!card && !live.has(card.key);
+  const coverage = reviewCoverage(review);
 
   useEffect(() => {
     window.scrollTo({ top: 0 });
@@ -127,14 +154,19 @@ export default function Focus({ review, fromPoster, onQuickFix, onWhole, onUploa
     if (r === 'copied') say('점검 결과를 복사했어요. 메신저에 붙여 넣으세요');
   };
 
-  if (!deck.length) {
+  if (!deck.length || coverage === 'none') {
+    const complete = coverage === 'full';
     return (
-      <Shell onBack={onBack} counter="">
+      <Shell onBack={onBack} onRestart={onRestart} counter="">
         <div className="px-5 py-8">
-          <p className="text-key font-bold text-brand-green">확인된 오류가 없어요</p>
-          <p className="mt-2 text-body text-ink-2">점검한 {review.result.passed.length}가지 항목을 모두 통과했어요.</p>
-          <button type="button" onClick={onWhole} className="mt-6 text-body font-bold text-brand-navy underline underline-offset-4">
-            문서 전체 보기
+          <p className={`text-key font-bold ${complete ? 'text-brand-green' : 'text-ink'}`}>
+            {complete ? '확인된 오류가 없어요' : coverage === 'partial' ? '일부 항목만 점검했어요' : '점검할 내용을 찾지 못했어요'}
+          </p>
+          <p className="mt-2 text-body text-ink-2">
+            {complete ? `점검한 ${review.result.passed.length}가지 항목을 모두 통과했어요.` : coverageText(review)}
+          </p>
+          <button type="button" onClick={coverage === 'none' ? onUpload : onWhole} className="mt-6 text-body font-bold text-brand-navy underline underline-offset-4">
+            {coverage === 'none' ? '다른 파일 올리기' : '문서 전체 보기'}
           </button>
         </div>
       </Shell>
@@ -143,7 +175,7 @@ export default function Focus({ review, fromPoster, onQuickFix, onWhole, onUploa
 
   if (done) {
     return (
-      <Shell onBack={onBack} counter="정리">
+      <Shell onBack={onBack} onRestart={onRestart} counter="정리">
         <Summary
           review={review}
           deck={deck}
@@ -169,16 +201,17 @@ export default function Focus({ review, fromPoster, onQuickFix, onWhole, onUploa
   const last = at >= deck.length - 1;
   const next = () => (last ? setDone(true) : setAt(at + 1));
   const fix = () => {
-    if (!current?.replace) return;
-    onQuickFix(current);
+    if (!card.replace || isFixed) return;
+    onQuickFix(card);
   };
 
   const progress = `${((at + 1) / deck.length) * 100}%`;
   const place = placeOf(review.doc, card);
   const code = card.rule === 'J5' ? card.title.match(/\[[^\]]+\]/)?.[0] : undefined;
-  const showFix = !!card.fix && card.rule !== 'J4' && !(isInsertCard(card) && !card.fix);
+  const resolved = isFixed ? resolvedInfo(review, card) : null;
+  const guidance = resolved ? resolved.next : card.rule === 'J4' ? undefined : card.fix;
   return (
-    <Shell onBack={onBack} counter={`${at + 1} / ${deck.length}`} progress={progress}>
+    <Shell onBack={onBack} onRestart={onRestart} counter={`${at + 1} / ${deck.length}`} progress={progress}>
       <div ref={top} className="pb-40">
         {fromPoster && at === 0 && !review.edits.length && (
           <div className="border-b border-line bg-[#f9fafb] px-5 py-3.5">
@@ -190,6 +223,7 @@ export default function Focus({ review, fromPoster, onQuickFix, onWhole, onUploa
         )}
 
         <header className="px-5 pt-6">
+          {coverage === 'partial' && <p className="mb-3 text-[14px] leading-[21px] text-ink-2">{coverageText(review)}</p>}
           <p className="flex min-w-0 items-center gap-1.5 whitespace-nowrap text-[13px] font-semibold">
             {isFixed ? (
               <span className="flex items-center gap-1 text-brand-green">{Icon.check('h-3.5 w-3.5')} 고쳤어요</span>
@@ -202,12 +236,12 @@ export default function Focus({ review, fromPoster, onQuickFix, onWhole, onUploa
             {place && <span className="min-w-0 truncate font-medium text-ink-3">· {place}</span>}
           </p>
           <h1 className="mt-2 text-[23px] font-bold leading-[1.4] tracking-[-0.025em] text-ink">
-            <Codes text={card.title} />
+            <Codes text={resolved?.title ?? card.title} />
           </h1>
         </header>
 
         <div className="mt-5 px-4">
-          <Proof card={current ?? card} doc={review.doc} fixed={isFixed} onCopied={() => say('예시 문장을 복사했어요')} />
+          {(!resolved || resolved.showProof) && <Proof card={card} doc={review.doc} fixed={isFixed} onCopied={() => say('예시 문장을 복사했어요')} />}
           {isFixed && (
             <p role="status" className="mt-2 px-1 text-[14px] font-medium text-brand-green">
               다시 점검했어요 · 남은 지적 {open.length}건
@@ -215,14 +249,14 @@ export default function Focus({ review, fromPoster, onQuickFix, onWhole, onUploa
           )}
           {isFixed && !patchable && (
             <p className="mt-1 px-1 text-[13px] leading-[20px] text-ink-2">
-              HWP·PDF는 원본 파일에 직접 쓰지 못해 고친 내용을 목록으로 드려요. 한글에서 HWPX로 저장해 올리면 파일째 고쳐 드려요.
+              이 형식은 원본 파일에 직접 쓰지 못해 고친 내용을 목록으로 드려요. 수정본이 필요하면 HWPX 또는 Word(.docx)로 저장해 올려 주세요.
             </p>
           )}
         </div>
 
         <div className="space-y-4 px-5 pt-5">
-          {showFix && <p className="text-[16px] leading-[1.7] text-ink">{card.fix}</p>}
-          <BasisLine card={card} />
+          {guidance && <p className="text-[16px] leading-[1.7] text-ink">{guidance}</p>}
+          <BasisLine key={card.key} card={isFixed && !card.basis.quoted ? { ...card, basis: { ...card.basis, text: undefined } } : card} />
           {code && (
             <button type="button" onClick={() => onCompare(code)} className="-mt-2 flex min-h-11 items-center gap-1 text-[14px] font-bold text-brand-blue">
               <span className="whitespace-nowrap">{code}</span> 2015·2022 문장 나란히 보기 {Icon.arrow('h-4 w-4')}
@@ -243,8 +277,8 @@ export default function Focus({ review, fromPoster, onQuickFix, onWhole, onUploa
                 <li key={c.key} className="border-b border-line last:border-0">
                   <button type="button" onClick={() => setAt(i)} className="flex min-h-[56px] w-full items-center gap-3 py-3 text-left active:bg-canvas">
                     <NumBadge n={i + 1} sev={c.severity} fixed={!live.has(c.key)} />
-                    <span className={`min-w-0 flex-1 text-[15px] leading-[22px] ${live.has(c.key) ? 'text-ink' : 'text-ink-3 line-through decoration-ink-3/40'}`}>
-                      <Codes text={c.title} />
+                    <span className={`min-w-0 flex-1 text-[15px] leading-[22px] ${live.has(c.key) ? 'text-ink' : 'text-ink-3'}`}>
+                      <Codes text={live.has(c.key) ? c.title : resolvedInfo(review, c).title} />
                     </span>
                   </button>
                 </li>
@@ -264,19 +298,19 @@ export default function Focus({ review, fromPoster, onQuickFix, onWhole, onUploa
 
       {/* 아래 고정 버튼 */}
       <div className="fixed inset-x-0 bottom-0 z-30 bg-gradient-to-t from-paper from-70% to-paper/0 px-4 pb-[max(16px,env(safe-area-inset-bottom))] pt-6">
-        {current?.replace && !isFixed ? (
+        {card.replace && !isFixed ? (
           <div className="flex gap-2">
             <button type="button" onClick={next} className="h-14 shrink-0 rounded-2xl bg-canvas px-5 text-[17px] font-bold text-ink-2 active:bg-line">
               넘기기
             </button>
             <button type="button" onClick={fix} className="h-14 min-w-0 flex-1 rounded-2xl bg-brand-navy px-3 text-[17px] font-bold text-white active:bg-brand-navy-2">
-              {fixLabel(current, review.ex.context?.curriculum, patchable)}
+              {fixLabel(card, review.ex.context?.curriculum, patchable)}
             </button>
           </div>
         ) : (
           <div className="flex gap-2">
             <button type="button" onClick={fromPoster ? copyLink : shareText} className="h-14 shrink-0 rounded-2xl bg-canvas px-5 text-[17px] font-bold text-ink-2 active:bg-line">
-              {fromPoster ? 'PC로 보내기' : '결과 보내기'}
+              {fromPoster ? '주소 보내기' : '결과 보내기'}
             </button>
             <button type="button" onClick={next} className="h-14 min-w-0 flex-1 rounded-2xl bg-brand-navy px-3 text-[17px] font-bold text-white active:bg-brand-navy-2">
               {last ? '결과 정리' : `다음 지적 ${at + 2}/${deck.length}`}
@@ -308,7 +342,7 @@ const SEV_SOFT: Record<Severity, string> = {
   yellow: 'bg-[#fbf4dc] text-sev-yellow',
 };
 
-function Shell({ children, counter, onBack, progress }: { children: React.ReactNode; counter: string; onBack?: () => void; progress?: string }) {
+function Shell({ children, counter, onBack, onRestart, progress }: { children: React.ReactNode; counter: string; onBack?: () => void; onRestart?: () => void; progress?: string }) {
   return (
     <div className="min-h-full bg-paper">
       <div className="sticky top-0 z-20 bg-paper/95 backdrop-blur">
@@ -322,7 +356,10 @@ function Shell({ children, counter, onBack, progress }: { children: React.ReactN
             <img src={`${import.meta.env.BASE_URL}brand/mark-64.png`} alt="" className="h-6 w-6" />
             <span className="text-[18px] font-bold tracking-[-0.03em] text-brand-navy">맞물림</span>
           </div>
-          <span className="text-[14px] font-bold tabular-nums text-ink-3">{counter}</span>
+          <div className="flex items-center gap-3 text-[14px] font-bold">
+            {onRestart && <button type="button" onClick={onRestart} className="min-h-11 whitespace-nowrap text-brand-navy underline underline-offset-4">다시 체험</button>}
+            <span className="tabular-nums text-ink-3">{counter}</span>
+          </div>
         </div>
         <div className="h-[3px] bg-canvas">{progress && <div className="h-full bg-brand-navy transition-[width] duration-300" style={{ width: progress }} />}</div>
       </div>
@@ -382,6 +419,10 @@ function Summary({
   patchable: boolean;
 }) {
   const left = deck.filter((c) => live.has(c.key));
+  const partial = reviewCoverage(review) === 'partial';
+  const remaining = left.some((c) => c.replace)
+    ? '남은 지적을 눌러 수정할 부분을 확인하세요.'
+    : '남은 곳은 교사가 판단하거나 직접 고칠 곳이에요.';
   return (
     <div className="pb-16">
       <div className="px-5 pt-7">
@@ -390,16 +431,17 @@ function Summary({
             <>
               {fixedCount}곳을 고쳤어요
               <br />
-              {left.length ? `${left.length}곳이 남았어요` : '모두 고쳤어요'}
+              {left.length ? `${left.length}곳이 남았어요` : partial ? '일부 항목만 점검했어요' : '모두 고쳤어요'}
             </>
           ) : (
             `지적 ${deck.length}건을 찾았어요`
           )}
         </h1>
         <p className="mt-2 text-[15px] leading-[1.65] text-ink-2">
-          {left.length ? `남은 곳은 교사가 판단하거나 직접 고칠 곳이에요${redLeft ? `. 확인된 오류 ${redLeft}건` : ''}` : '이 계획서에서 짚은 곳을 모두 고쳤어요'}
-          {` · 통과한 점검 ${review.result.passed.length}가지`}
+          {left.length ? `${remaining}${redLeft ? ` 확인된 오류 ${redLeft}건` : ''}` : '점검한 범위에서 남은 지적이 없어요'}
+          {review.result.passed.length > 0 && ` · 통과한 점검 ${review.result.passed.length}가지`}
         </p>
+        {partial && <p className="mt-2 text-[14px] leading-[21px] text-ink-2">{coverageText(review)}</p>}
       </div>
 
       {left.length > 0 && (

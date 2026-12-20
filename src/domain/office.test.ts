@@ -6,7 +6,7 @@ import JSZip from 'jszip';
 import { parseHwpx } from './hwpx';
 import { parseDocx, parseOdt, parseXlsx, zipKind } from './office';
 import { patchDocx } from './office-patch';
-import { reviewsFor, type Source } from './workspace';
+import { reviewsFor, setCellText, type Source } from './workspace';
 import type { ParsedDocument, ParsedTable } from './types';
 
 const DIR = 'public/samples/v2';
@@ -143,6 +143,28 @@ describe('Word·Excel·ODT 읽기', () => {
     zip.file('xl/worksheets/sheet1.xml', '<worksheet><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" s="1"><v>0.2</v></c><c r="C1"><v>30</v></c></row></sheetData></worksheet>');
     const x = await parseXlsx(await zip.generateAsync({ type: 'uint8array' }), 'x.xlsx', 'plan');
     expect(x.tables[0].rows).toEqual([['반영비율', '20%', '30']]);
+  });
+
+  it('Word: 빈 문단과 빈 글자 요소에 입력한 내용을 서식과 함께 저장한다', async () => {
+    const zip = new JSZip();
+    zip.file('word/document.xml', '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:tbl><w:tr>' +
+      '<w:tc><w:p/></w:tc><w:tc><w:p><w:r><w:rPr><w:b/></w:rPr><w:t/></w:r></w:p></w:tc>' +
+      '<w:tc><w:p><w:r><w:t>기존 값</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>');
+    const input = await zip.generateAsync({ type: 'uint8array' });
+    const doc = await parseDocx(input, '빈칸.docx', 'plan');
+    const [initial] = reviewsFor(src(doc, input, 'docx'));
+    const ref = { doc: 'plan' as const, table: 0, row: 0, col: 0 };
+    const first = setCellText(initial, ref, '추가');
+    const second = setCellText(first, { ...ref, col: 1 }, '기본점수 $& 확인');
+    const edited = setCellText(second, { ...ref, col: 2 }, '새 값');
+    const { bytes, applied, skipped } = await patchDocx(input, edited.edits);
+    expect(skipped).toEqual([]);
+    expect(applied).toHaveLength(3);
+    const after = await parseDocx(bytes, '빈칸.docx', 'plan');
+    expect(after.tables[0].rows[0]).toEqual(['추가', '기본점수 $& 확인', '새 값']);
+    expect(after.tables).toEqual(edited.doc.tables);
+    const xml = await (await JSZip.loadAsync(bytes)).file('word/document.xml')!.async('string');
+    expect(xml).toContain('<w:rPr><w:b/></w:rPr><w:t>기본점수 $&amp; 확인</w:t>');
   });
 
   it('Word: 바로 고친 칸만 바꾼 파일을 내려받고, 다시 읽으면 고친 값이다', async () => {

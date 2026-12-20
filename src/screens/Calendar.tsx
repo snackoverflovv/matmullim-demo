@@ -1,6 +1,6 @@
 import { Fragment, useMemo, useState } from 'react';
 import { calendarColumns as columns, calendarsFor, SPREAD_BASIS, type SchoolCalendar } from '../domain/school';
-import { weekLabel, type CalendarItem, type Week } from '../domain/schedule';
+import { busyWeeks, weekLabel, type CalendarItem, type Week } from '../domain/schedule';
 import type { Review } from '../domain/workspace';
 import { Icon } from '../ui/primitives';
 
@@ -11,10 +11,9 @@ const short = (s: string) => s.replace(/\((논술형|서술형|선택형|프로�
 /** "역사 역사 신문 만들기"처럼 평가 이름이 교과 이름으로 시작하면 교과를 한 번만 */
 const named = (i: CalendarItem) => (short(i.name).startsWith(i.subject) ? short(i.name) : `${i.subject} ${short(i.name)}`);
 
-export default function CalendarView({ reviews }: { reviews: Review[] }) {
+export default function CalendarView({ reviews, min, setMin }: { reviews: Review[]; min: number; setMin: (n: number) => void }) {
   const cals = useMemo(() => calendarsFor(reviews), [reviews]);
   const [pick, setPick] = useState(0);
-  const [min, setMin] = useState(5);
   if (!cals.length)
     return (
       <section className="rounded-xl bg-paper px-6 py-10 text-center shadow-card">
@@ -33,7 +32,7 @@ export default function CalendarView({ reviews }: { reviews: Review[] }) {
               type="button"
               aria-pressed={i === pick}
               onClick={() => setPick(i)}
-              className={`rounded-full px-3.5 py-1.5 text-help font-bold ${i === pick ? 'bg-brand-navy text-white' : 'bg-paper text-ink-2 shadow-[inset_0_0_0_1px_#e5e8eb] hover:bg-canvas'}`}
+              className={`rounded-full px-3.5 py-1.5 text-help font-bold ${i === pick ? 'bg-brand-navy text-white' : 'bg-paper text-ink-2 shadow-[inset_0_0_0_1px_#e3e7ed] hover:bg-canvas'}`}
             >
               {c.title} · {c.subjects.length}개 교과
             </button>
@@ -49,7 +48,7 @@ function Grid({ sc, min, setMin }: { sc: SchoolCalendar; min: number; setMin: (n
   const cols = columns(sc);
   const perWeek = new Map(sc.cal.weeks.map((w) => [key(w.week), w]));
   const perf = sc.items.filter((i) => !i.written);
-  const busy = sc.cal.weeks.filter((w) => w.perf >= min);
+  const busy = busyWeeks(sc.cal, min);
   const cellOf = (subject: string, w: Week): CalendarItem[] => (perWeek.get(key(w))?.items ?? []).filter((i) => i.subject === subject);
   const months: { m: number; n: number }[] = [];
   for (const w of cols) {
@@ -83,7 +82,7 @@ function Grid({ sc, min, setMin }: { sc: SchoolCalendar; min: number; setMin: (n
               type="button"
               aria-pressed={n === min}
               onClick={() => setMin(n)}
-              className={`h-8 min-w-8 rounded-lg px-2 ${n === min ? 'bg-brand-navy text-white' : 'bg-paper shadow-[inset_0_0_0_1px_#e5e8eb] hover:bg-canvas'}`}
+              className={`h-8 min-w-8 rounded-lg px-2 ${n === min ? 'bg-brand-navy text-white' : 'bg-paper shadow-[inset_0_0_0_1px_#e3e7ed] hover:bg-canvas'}`}
             >
               {n}
             </button>
