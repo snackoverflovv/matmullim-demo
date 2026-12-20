@@ -1,5 +1,6 @@
 import type { SubjectSection } from './context';
 import { GG_2026_MIDDLE } from './rulepacks';
+import { decimalText } from './weight-conflicts';
 import type { Assessment, Card, CellRef, CheckInput, ParsedDocument, PassedCheck } from './types';
 
 type Ratio = { value: number; ref: CellRef; text: string };
@@ -28,7 +29,7 @@ export function readExamEssay(doc: ParsedDocument, section: SubjectSection, plan
   const exams = plan.filter(written);
   for (const table of new Set(exams.map((a) => a.source.table))) {
     const t = doc.tables[table];
-    const cols = new Set(exams.filter((a) => a.source.table === table).map((a) => a.source.col));
+    const cols = new Set(exams.filter((a) => a.source.table === table).flatMap((a) => a.examColumns ?? [a.source.col]));
     const row = t.rows.findIndex((r) => /^논술형(?:평가)?(?:반영)?비율(?:\(%\)|%)?$/.test(compact(r[0] ?? '')));
     if (row < 0) continue;
     const ratios = new Map<number, Ratio>();
@@ -42,13 +43,13 @@ export function readExamEssay(doc: ParsedDocument, section: SubjectSection, plan
         continue;
       }
       const raw = t.rows[row][origin]?.trim() ?? '';
-      const m = /^(\d+(?:\.\d+)?)\s*%$/.exec(raw);
+      const m = /^(\d+(?:\.\d+)?)\s*%$/.exec(decimalText(raw));
       if (m && Number(m[1]) <= 100) {
         ratios.set(origin, { value: Number(m[1]), ref: { doc: 'plan', table, row, col: origin }, text: raw });
       } else complete = false;
     }
     // 예: 1차 0%, 2차 공란. 한 칸의 0%를 모든 정기시험에 적용하지 않는다.
-    if (complete) rows[table] = [...ratios.values()];
+    if (complete || [...ratios.values()].some((v) => v.value > 0)) rows[table] = [...ratios.values()];
   }
   return { oral, freeSemester, rows };
 }

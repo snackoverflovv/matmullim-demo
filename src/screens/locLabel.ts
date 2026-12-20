@@ -1,5 +1,6 @@
 import { fillMerged } from '../domain/extract';
-import type { CellRef, ParsedDocument } from '../domain/types';
+import type { Card, CellRef, ParsedDocument } from '../domain/types';
+import { cellsOf } from './cardInfo';
 
 const clean = (x: string) => (x ?? '').replace(/\s+/g, ' ').replace(/\((교육과정)\)\s*/g, '').trim();
 
@@ -57,4 +58,17 @@ export function locLabel(doc: ParsedDocument, ref: CellRef): string {
   const ch = balanceParens(clean(head[ref.col] ?? ''));
   if (headerLike(ch) && !bareWord(ch) && !parts.includes(ch)) parts.push(ch);
   return parts.join(' › ');
+}
+
+/** 반복된 코드·문구 오류의 모든 칸. 주차가 겹치면 각 칸의 표 좌표도 덧붙인다. */
+export function repeatedPlaces(doc: ParsedDocument, card: Card): string {
+  const refs = cellsOf(card);
+  if ((card.rule !== 'J4' && card.rule !== 'J5') || refs.length < 2) return '';
+  const weeks = refs.map((r) => locLabel(doc, r).match(/\d+(?:~\d+)?월 \d+(?:~\d+)?주/)?.[0]);
+  const coords = refs.map((r, i) => {
+    const week = weeks[i];
+    if (week && weeks.indexOf(week) === weeks.lastIndexOf(week)) return week;
+    return `${week ? week + ' ' : ''}표 ${r.table + 1} ${r.row + 1}행 ${r.col + 1}열`;
+  });
+  return `${refs.length}곳 · ${coords.join(' / ')}`;
 }

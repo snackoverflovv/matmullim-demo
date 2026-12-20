@@ -3,6 +3,7 @@
 // 요약표는 첫 "열"이 머리글이다(평가 종류 / 반영 비율 / 영역 / 영역 만점(반영비율) / 성취기준 / 평가요소 …).
 // 이 파일은 그런 문서를 데모의 데이터 모델(Assessment)로 바꾼다. 점검 규칙은 그대로 rules.ts를 쓴다.
 import { fillMerged, normalizeName } from './extract';
+import { decimalText, percentValue, readWeightConflicts } from './weight-conflicts';
 import { performanceCells } from './performance';
 import { extractCodes, lookupAll, subjectOfCode, typoOf } from './standards';
 import { detectContext, dominantSubject, splitSections, type DocContext, type SubjectSection } from './context';
@@ -12,7 +13,7 @@ const norm = (s: string) => (s ?? '').replace(/\s+/g, '').replace(/[()（）]/g,
 const ref = (doc: DocKind, table: number, row: number, col: number): CellRef => ({ doc, table, row, col });
 
 
-const isMaxRow = (label: string) => /^(영역)?만점(비율)?(반영비율|점|%)?$/.test(norm(label));
+const isMaxRow = (label: string) => /^(영역별?)?만점(?:비율)?(?:(?:반영|배점)비율|점|%)?$/.test(norm(label));
 
 /** 요약표(첫 열에 '영역 만점(반영비율)' 행이 있는 표)가 있으면 공시 양식으로 본다. */
 export function isPublicFormat(doc: ParsedDocument): boolean {
@@ -38,7 +39,7 @@ const isCont = (t: ParsedTable, r: number, c: number) =>
 /** "90점(36%)", "30점 (30%)", "20(20%)" 같은 칸에서 점·%를 읽는다. 앞에 안내 문구가 있으면 마지막 값을 쓴다. */
 export function readScoreCell(cell: string): { max?: number; weight?: number } {
   // "20점(논술형 5점)"처럼 괄호 안 하위 배점은 빼고 읽는다
-  const t = (cell ?? '').replace(/,/g, '').replace(/\((?:논술형|서술형|선택형|단답형)[^)]*\)/g, '');
+  const t = decimalText(cell ?? '').replace(/\((?:논술형|서술형|선택형|단답형)[^)]*\)/g, '');
   const pairs = [...t.matchAll(/(\d+(?:\.\d+)?)\s*점?\s*\(\s*(\d+(?:\.\d+)?)\s*%\s*\)/g)];
   if (pairs.length) {
     const m = pairs[pairs.length - 1];
@@ -67,11 +68,11 @@ function readSummary(t: ParsedTable, ti: number): Assessment[] {
   };
   let typeRow = find(/^(평가)?(종류|유형)/, 0, maxRow);
   // 머리 칸 이름이 달라도(예: '영역') 값에 정기시험·수행평가가 적힌 줄이면 평가 종류 줄로 본다
-  if (typeRow < 0) typeRow = g.slice(0, maxRow).findIndex((row) => row.slice(1).some((x) => /정기\s*시험|지필\s*평가/.test(x ?? '')) && row.slice(1).some((x) => /수행\s*평가/.test(x ?? '')));
+  if (typeRow < 0) typeRow = g.slice(0, maxRow).findIndex((row) => row.slice(1).some((x) => /^(정기시험|지필평가|수행평가)$/.test(norm(x))));
   let nameRow = -1;
   for (let r = maxRow - 1; r >= 0; r--) if (/영역|평가명|횟수/.test(norm(g[r][0] ?? '')) && !isMaxRow(g[r][0]) && !isCont(t, r, 0)) { nameRow = r; break; }
   // 만점과 반영비율을 다른 줄에 적은 표: "만점(점) | 40" 다음 줄 "반영비율(%) | 40"
-  const wRow = (() => { for (let r = maxRow + 1; r < Math.min(g.length, maxRow + 3); r++) if (/^반영비율(%)?$/.test(norm(g[r][0] ?? '').replace('%', '%'))) return r; return -1; })();
+  const wRow = find(/^(영역별?)?(반영|배점)비율%?$/, maxRow + 1, Math.min(g.length, maxRow + 3));
   // 평가 시기 행 ("평가 시기 | 4월 2주 | 5월 3주 …"). '시기/영역'처럼 영역 이름 행을 겸한 머리 칸은 시기가 아니다
   const whenRow = find(/^(평가)?(실시|시행)?(시기|일정)(주|월|월주|월·주)?$/);
   const stdRow = find(/성취기준|평가내용/, maxRow + 1);
@@ -90,12 +91,23 @@ function readSummary(t: ParsedTable, ti: number): Assessment[] {
     if (/^(합계|계|총계|총점)$/.test(norm(head)) && (!nameAt || /^[-‒·.∙ㆍ]$/.test(nameAt) || c === width - 1)) continue;
     const cell = g[maxRow][c] ?? '';
     let { max, weight } = readScoreCell(cell);
-    const plain = (x: string) => (/^\s*\d+(?:\.\d+)?\s*$/.test(x ?? '') ? Number(x) : undefined);
+    const plain = (x: string) => (/^\s*\d+(?:[.,]\d+)?\s*$/.test(x ?? '') ? Number(decimalText(x)) : undefined);
     if (max === undefined && weight === undefined) max = plain(cell);
+    // 한 회차의 두 문항 유형에 하나의 비율이 걸쳐 있으면, 유형별 비율을 추정하지 않고 회차 하나로 읽는다.
+    let examColumns: number[] | undefined;
     if (wRow >= 0 && !isCont(t, wRow, c)) {
       const wc = g[wRow][c] ?? '';
-      const w = readScoreCell(wc).weight ?? (/%/.test(wc) ? Number(wc.match(/\d+(?:\.\d+)?/)?.[0]) : plain(wc));
-      if (w !== undefined && !Number.isNaN(w)) weight = w;
+      const w = percentValue(wc);
+      if (w !== undefined) weight = w;
+      const spanWidth = t.spans.find((s) => s.row === wRow && s.col === c)?.colSpan ?? 1;
+      if (spanWidth > 1 && nameAt && /정기|지필/.test(head)) {
+        const cols = Array.from({ length: spanWidth }, (_, i) => c + i);
+        if (cols.every((k) => g[typeRow][k] === head && g[nameRow][k]?.trim() === nameAt && !isCont(t, maxRow, k))) {
+          examColumns = cols;
+          const scores = cols.map((k) => readScoreCell(g[maxRow][k]).max ?? plain(g[maxRow][k]));
+          max = scores.every((v) => v !== undefined) ? scores.reduce<number>((s, v) => s + (v ?? 0), 0) : undefined;
+        }
+      }
     }
     if (max === undefined && weight === undefined) {
       if ((g[maxRow][c] ?? '').trim() && !/^[-‒·.∙ㆍ]$/.test((g[maxRow][c] ?? '').trim())) incomplete = true;
@@ -115,7 +127,7 @@ function readSummary(t: ParsedTable, ti: number): Assessment[] {
     if (c === width - 1 && (!nameCell || /^[-‒·.]?$/.test(nameCell)) && (weight === 100 || max === 100)) continue;
     if (/^(합계|계|총계|총점)$/.test(norm(nameCell))) continue;
     let name = nameCell || head || `평가 ${out.length + 1}`;
-    for (let r = nameRow + 1; r > 0 && r < maxRow; r++) {
+    for (let r = nameRow + 1; !examColumns && r > 0 && r < maxRow; r++) {
       const sub = (g[r][c] ?? '').trim();
       if (norm(g[r][0] ?? '') === norm(g[nameRow][0] ?? '') || !g[r][0]) {
         if (sub && sub !== name && !/^(선택형|서술형|논술형)$/.test(sub)) name = `${name} ${sub}`;
@@ -138,6 +150,7 @@ function readSummary(t: ParsedTable, ti: number): Assessment[] {
       name,
       method: written ? '지필' : head || '수행',
       maxScore: max,
+      examColumns,
       weightPercent: weight,
       elements,
       when,
@@ -149,6 +162,7 @@ function readSummary(t: ParsedTable, ti: number): Assessment[] {
         when: whenRow >= 0 ? ref('plan', ti, whenRow, c) : undefined,
       },
     });
+    if (examColumns) c = examColumns[examColumns.length - 1];
   }
   // 합계 칸(다른 칸 비율의 합과 같은 100%)이 맨 끝이 아닌 곳에 있어도 뺀다
   const ws = out.map((a) => a.weightPercent ?? 0);
@@ -167,12 +181,12 @@ function readRubrics(doc: ParsedDocument, isSubj: (c: string) => boolean): Asses
     const g = fillMerged(t);
     for (let r = 0; r < g.length; r++) {
       const row = g[r];
-      if ((/^평가영역(명)?\d*$/.test(norm(row[0] ?? '')) || /^평가영역명?\d*$/.test(norm(row[0] ?? ''))) && !isCont(t, r, 0)) {
+      if (/^(평가영역명?\d*|단원제목)$/.test(norm(row[0] ?? '')) && !isCont(t, r, 0)) {
         const mc = row.findIndex((x, j) => j > 0 && /만점/.test(norm(x)));
         if (mc > 0) {
           // 성취기준 코드가 있는데 이 교과 코드가 하나도 없으면 다른 교과의 세부기준이다
           const codes = extractCodes(g.flat().join(' '));
-          if (codes.length && !codes.some(isSubj)) { cur = null; continue; }
+          if (codes.length && codes.every((c) => subjectOfCode(c) && !isSubj(c))) { cur = null; continue; }
           const name = (row[1] ?? '').trim();
           const mcell = row.slice(mc + 1).find((x) => /\d/.test(x)) ?? '';
           const mv = readScoreCell(mcell);
@@ -223,7 +237,7 @@ function readCodeTexts(doc: ParsedDocument, kind: DocKind): CodeText[] {
   doc.tables.forEach((t, ti) =>
     t.rows.forEach((row, r) =>
       row.forEach((cell, c) => {
-        const re = /\[\s*(\d{1,2})\s*([가-힣()]{1,6}?)\s*-?\s*(\d{1,2})\s*-\s*(\d{2})\s*\]\s*([^[\n]{6,240}?다)\.?(?=\s*(?:\[|\n|$))/g;
+        const re = /\[\s*(\d{1,2})\s*([가-힣()]{1,6}?)\s*-?\s*(\d{1,2})\s*-\s*(\d{2})\s*\]\s*([^[\n]{6,240}?다)[.。．]?(?=\s*(?:\[|\n|$))/g;
         for (const m of (cell ?? '').matchAll(re)) {
           const code = extractCodes(`[${m[1]}${m[2]}${m[3].padStart(2, '0')}-${m[4]}]`)[0];
           // "[9정03-03] [9정04-04]\n문장1\n문장2"처럼 코드를 몰아 적은 칸은 어느 문장이 어느 코드인지 알 수 없어 짝짓지 않는다
@@ -248,7 +262,8 @@ export function extractPublic(raw: ParsedDocument, hint?: string | SubjectSectio
     const items = readSummary(t, ti);
     // 요약표 성취기준 칸에 다른 교과 코드만 있으면 이 교과 표가 아니다
     const codes = items.flatMap((a) => a.elements.flatMap((e) => e.standards));
-    if (codes.length && !codes.some(isSubj)) return;
+    // 학교 자율 과목처럼 DB에 없는 코드만 있다고 해서 배점표까지 제외하지 않는다.
+    if (codes.some((code) => !!subjectOfCode(code)) && !codes.some(isSubj)) return;
     plan.push(...items);
   });
   const rubric = readRubrics(doc, isSubj);
@@ -291,7 +306,8 @@ export function extractPublic(raw: ParsedDocument, hint?: string | SubjectSectio
   const assessTables = new Set([...plan.map((a) => a.source.table), ...rubric.map((a) => a.source.table)]);
   const ai = findAiUse(doc, ranges[0][0], ranges[0][1], assessTables, text);
   const performance = performanceCells(doc, assessTables);
-  return { plan, rubric, planStandards, codeTexts, warnings, subjectRanges: ranges, context, essay: readEssay(doc), absence: findAbsence(raw, ranges[0][0], ranges[0][1]), malformed: findMalformed(doc, isSubj), required, ai, performance };
+  const weightConflicts = readWeightConflicts(doc, plan);
+  return { plan, rubric, planStandards, codeTexts, warnings, subjectRanges: ranges, context, weightConflicts, essay: readEssay(doc), absence: findAbsence(raw, ranges[0][0], ranges[0][1]), malformed: findMalformed(doc, isSubj), required, ai, performance };
 }
 
 /** 파일 전체 글자 (제목·표·본문). 전 교과 합본은 공통 안내가 앞쪽에 한 번만 있어 구간이 아니라 파일 전체를 본다 */
@@ -344,7 +360,7 @@ function requiredPresence(text: string, grades: number[]): RequiredPresence {
 const AI_TERM = String.raw`(?:생성형\s*(?:AI|인공\s*지능)|챗\s*GPT|ChatGPT|뤼튼|제미나이|Gemini|코파일럿|Copilot|클로바\s*X|AI|인공\s*지능)`;
 /** AI로 무엇을 만들거나 고치는 동작 */
 const AI_MAKE = new RegExp(
-  AI_TERM + String.raw`\s*(?:를|을|로|으로|의\s*도움을\s*받아|도구를|프로그램을|플랫폼을)?\s*(?:활용|이용|사용)?\s*(?:하여|해|한|해서)?[^.\n]{0,24}?(?:생성|제작|창작|작곡|만들|만든|작성|그리|그림|디자인|번역|교정|검사|피드백\s*받|아이디어)`,
+  AI_TERM + String.raw`\s*(?:도구|프로그램|플랫폼|서비스)?\s*(?:으로|로|의\s*도움을\s*받아|(?:를|을)?\s*(?:활용|이용|사용|통해|통하여)|에(?:게)?\s*(?:요청|질문|입력))[^.\n]{0,30}?(?:생성|제작|창작|작곡|만들|만든|작성|그리|그림|디자인|번역|교정|검사|피드백|아이디어|초안|분석|요약)`,
 );
 /** 평가 칸에 붙은 표지: "(AI활용)", "AI 활용 음악 만들기", "생성형 AI 활용" */
 const AI_TAG = /\(\s*(?:생성형\s*)?AI\s*활용\s*\)|생성형\s*(?:AI|인공\s*지능)\s*(?:를|을)?\s*활용|AI\s*활용\s*[가-힣]{1,8}\s*(?:만들기|쓰기|제작|창작)|인공\s*지능\s*활용\s*[가-힣]{1,8}\s*(?:만들기|제작|창작)/;
@@ -395,7 +411,8 @@ function findAiUse(doc: ParsedDocument, from: number, to: number, assessTables: 
           // 성취기준 문장 자체는 평가 방법 설명이 아니다
           if (/^\[?\s*\d{1,2}\s*[가-힣]{1,4}\s*\d{2}\s*-\s*\d{2}\s*\]/.test(s)) continue;
           // 수업 계획 표에서는 '평가'라고 적은 줄만
-          if (sched ? !/평가/.test(s) : !assessTables.has(ti) && !ASSESS_WORD.test(s)) continue;
+          const taskCell = /수행평가|평가과제|수행과제|채점기준/.test(norm(t.title) + ' ' + norm(row[0]));
+          if (sched ? !/평가/.test(s) : !taskCell && !assessTables.has(ti) && !ASSESS_WORD.test(s)) continue;
           if (!uses.some((u) => u.text === s)) uses.push({ text: s.slice(0, 160), ref: ref('plan', ti, r, c) });
         }
       }),
@@ -408,30 +425,28 @@ function findAiUse(doc: ParsedDocument, from: number, to: number, assessTables: 
   };
 }
 
-/** 여는 괄호가 빠진 성취기준 코드: "9정03-04] 사례를…" (괄호를 채우면 이 교과의 실제 코드가 될 때만). 닫는 괄호 쪽은 [9정01-01-01]·[9정02-03, 04] 같은 표기가 많아 보지 않는다 */
+/** 여는 괄호 누락 또는 다른 모양의 대괄호. 닫는 기호까지 확인해 범위·부분 코드를 제외한다. */
 function findMalformed(doc: ParsedDocument, isSubj: (c: string) => boolean): { raw: string; fixed: string; ref: CellRef }[] {
   const out: { raw: string; fixed: string; ref: CellRef }[] = [];
   doc.tables.forEach((t, ti) =>
     t.rows.forEach((row, r) =>
       row.forEach((cell, c) => {
         const text = cell ?? '';
-        for (const m of text.matchAll(/(^|[^[\d가-힣])(\d{1,2}[가-힣]{1,3}\d{2}-\d{2})\]/g)) {
+        // 〔9과13-03]처럼 여는 기호가 이미 있으면 그 기호까지 교체해야 한다.
+        for (const m of text.matchAll(/([［〔【〖〚⟦\[]+[ \t]*)?(\d{1,2}[가-힣()]{1,6}\d{2}-\d{2})[ \t]*[］〕】〗〛⟧\]]+/g)) {
           const fixed = `[${m[2]}]`;
+          if (m[0].startsWith('[') && m[0].replace(/[ \t]/g, '') === fixed) continue;
           // "[9정01-01, 9정01-02]"처럼 한 괄호 안에 여러 코드를 적은 경우는 빼고
-          const before = text.slice(0, m.index! + m[1].length);
-          if (before.lastIndexOf('[') > before.lastIndexOf(']')) continue;
-          if (isSubj(fixed) && lookupAll(fixed).length) out.push({ raw: `${m[2]}]`, fixed, ref: ref('plan', ti, r, c) });
+          const before = text.slice(0, m.index);
+          if (!m[1] && (/[\d가-힣]$/.test(before) || /[\p{Ps}<]\s*$/u.test(before))) continue;
+          if (/[［〔【〖〚⟦\[][^］〕】〗〛⟧\]]*$/.test(before)) continue;
+          if (isSubj(fixed) && lookupAll(fixed).length) out.push({ raw: m[0], fixed, ref: ref('plan', ti, r, c) });
         }
       }),
     ),
   );
   return out;
 }
-
-const pct = (x: string) => {
-  const m = (x ?? '').replace(/,/g, '').match(/(\d+(?:\.\d+)?)\s*%/);
-  return m ? Number(m[1]) : /^\s*\d+(?:\.\d+)?\s*$/.test(x ?? '') ? Number(x) : undefined;
-};
 
 /** 요약표의 '논술형 평가 반영비율' 행: 맨 끝이 합계 칸이면 그 값, 아니면 칸들의 합 */
 function readEssay(doc: ParsedDocument): EssayRow[] {
@@ -441,17 +456,19 @@ function readEssay(doc: ParsedDocument): EssayRow[] {
     if (!g.some((row) => isMaxRow(row[0] ?? ''))) return;
     g.forEach((row, r) => {
       if (!/논술형.{0,12}(반영|비율)/.test(norm(row[0] ?? ''))) return;
-      // 머리 칸에 숫자가 들어 있거나("5% 논술형 반드시 포함") 값 칸이 기호(•)뿐이면 비율을 확정할 수 없다
-      if (/\d\s*%/.test(row[0] ?? '') || row.slice(1).some((x) => /^[•●○◦·∙]$/.test((x ?? '').trim()))) return;
+      // 머리 칸에 숫자가 들어 있으면("5% 논술형 반드시 포함") 비율을 확정할 수 없다.
+      if (/\d\s*%/.test(row[0] ?? '')) return;
       // 병합으로 같은 값이 여러 칸에 복사되지 않게 원래 칸만
       const cells = row.map((x, c) => (c > 0 && !isCont(t, r, c) ? x : '')).slice(1);
-      const vals = cells.map(pct);
+      const vals = cells.map(percentValue);
       const nums = vals.filter((v): v is number => v !== undefined);
       if (!nums.length) return;
       // 합계 칸: 머리글 행 어딘가에 '합계'/'계'가 적힌 열
       const totalCols = new Set<number>();
       for (const hr of g.slice(0, r)) hr.forEach((x, c) => { if (c > 0 && /^(합계|계|총계)$/.test(norm(x))) totalCols.add(c - 1); });
       const tIdx = [...totalCols].find((c) => vals[c] !== undefined);
+      // 점 기호가 있는 행은 합계가 따로 적힌 경우에만 그 값을 읽는다.
+      if (tIdx === undefined && cells.some((x) => /^[•●○◦·∙⦁]$/.test((x ?? '').trim()))) return;
       const items = vals.filter((v, k) => v !== undefined && k !== tIdx) as number[];
       const total = tIdx !== undefined ? vals[tIdx]! : items.reduce((a, b) => a + b, 0);
       const lastIdx = tIdx ?? vals.lastIndexOf(nums[nums.length - 1]);

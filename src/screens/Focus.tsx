@@ -9,6 +9,7 @@ import { counts, type Review as R } from '../domain/workspace';
 import { SEVERITY } from '../ui/helpers';
 import { Icon } from '../ui/primitives';
 import { BasisLine, placeOf, Proof } from './Proof';
+import { repeatedPlaces } from './locLabel';
 
 const ORDER: Severity[] = ['red', 'orange', 'gray', 'yellow'];
 /** 재점검 중에는 유지되는 최초 카드 배열에만 위치를 연결한다. 예시를 다시 열면 첫 카드부터 시작한다. */
@@ -209,7 +210,8 @@ export default function Focus({ review, fromPoster, onQuickFix, onWhole, onUploa
   };
 
   const progress = `${((at + 1) / deck.length) * 100}%`;
-  const place = placeOf(review.doc, card);
+  const repeated = repeatedPlaces(review.doc, card);
+  const place = repeated || placeOf(review.doc, card);
   const code = card.rule === 'J5' ? card.title.match(/\[[^\]]+\]/)?.[0] : undefined;
   const resolved = isFixed ? resolvedInfo(review, card) : null;
   const guidance = resolved ? resolved.next : card.rule === 'J4' ? undefined : card.fix;
@@ -237,7 +239,7 @@ export default function Focus({ review, fromPoster, onQuickFix, onWhole, onUploa
                 {SEVERITY[card.severity].label}
               </span>
             )}
-            {place && <span className="min-w-0 truncate font-medium text-ink-3">· {place}</span>}
+            {place && <span className={`min-w-0 font-medium text-ink-3 ${repeated ? 'whitespace-normal' : 'truncate'}`}>· {place}</span>}
           </p>
           <h1 className="mt-2 text-[23px] font-bold leading-[1.4] tracking-[-0.025em] text-ink">
             <Codes text={resolved?.title ?? card.title} />
@@ -383,6 +385,8 @@ function Toast({ text }: { text: string }) {
 
 function fixLabel(c: Card, cur?: string, patchable = true) {
   if (!patchable) return '고친 내용 담기';
+  const count = c.emphasis?.length || c.locations.length;
+  if ((c.rule === 'J4' || c.rule === 'J5') && count > 1) return `${count}곳 함께 고치기`;
   const to = c.replace!.to;
   if (c.rule === 'J5') return cur === '2015' || cur === '2022' ? `${curriculumLabel(cur)} 원문으로 고치기` : '원문 문장으로 고치기';
   if (to.length <= 14) return `${to}로 고치기`;

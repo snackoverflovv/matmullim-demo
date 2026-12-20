@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { trySample, tryView } from './deeplink';
-import { parseHwpx } from './domain/hwpx';
+import { EncryptedHwpxError, parseHwpx } from './domain/hwpx';
 import { isPdf, parsePdf } from './domain/pdf-text';
 import { coverageText, hasPdfText, reviewCoverage, unreadablePdfMessage } from './domain/coverage';
 import { exportWarning } from './domain/export-status';
@@ -56,7 +56,8 @@ async function readSource(name: string, buf: ArrayBuffer): Promise<Source> {
       : kind === 'xlsx' ? await parseXlsx(buf, name, 'plan')
       : kind === 'odt' ? await parseOdt(buf, name, 'plan')
       : await parseHwpx(buf, name, 'plan');
-  } catch {
+  } catch (e) {
+    if (e instanceof EncryptedHwpxError) throw new ReadFail(e.message);
     throw new ReadFail(kind === 'pdf' ? 'PDF를 열지 못했어요' : kind === 'hwp' ? 'HWP 파일을 열지 못했어요 (암호가 걸려 있는지 확인해 주세요)' : `${KIND_LABEL[kind]} 파일을 열지 못했어요`);
   }
   if (kind === 'pdf' && !hasPdfText(doc)) throw new ReadFail(unreadablePdfMessage);

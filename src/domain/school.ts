@@ -133,11 +133,14 @@ export function itemRows(reviews: Review[]): ItemRow[] {
 export function cardsCsv(reviews: Review[]): string {
   const esc = (s: string) => `"${(s ?? '').replace(/"/g, '""').replace(/\s+/g, ' ').trim()}"`;
   const SEV: Record<Severity, string> = { red: '확인된 오류', orange: '지침과 다름', gray: '확인 필요', yellow: '제안' };
-  const lines = [['파일', '교과', '학년', '학기', '규칙', '종류', '지적', '고치는 법', '근거', '쪽'].join(',')];
+  const lines = [['파일', '교과', '학년', '학기', '규칙', '종류', '지적', '고치는 법', '근거', '쪽', '위치(표/행/열)'].join(',')];
   for (const r of reviews) {
     const c0 = r.ex.context;
-    for (const c of r.result.cards)
-      lines.push([r.source.name, c0?.subject ?? r.section.subject, c0?.grades.join('·') ?? '', String(c0?.semester ?? ''), c.rule, SEV[c.severity], c.title, c.fix ?? '', c.basis.source, c.basis.page ?? ''].map((x) => esc(String(x))).join(','));
+    for (const c of r.result.cards) {
+      const positions = (c.emphasis?.length ? c.emphasis : c.locations)
+        .map(({ table, row, col }) => `표 ${table + 1}/${row + 1}/${col + 1}`).join(' · ');
+      lines.push([r.source.name, c0?.subject ?? r.section.subject, c0?.grades.join('·') ?? '', String(c0?.semester ?? ''), c.rule, SEV[c.severity], c.title, c.fix ?? '', c.basis.source, c.basis.page ?? '', positions].map((x) => esc(String(x))).join(','));
+    }
   }
   return '﻿' + lines.join('\r\n');
 }

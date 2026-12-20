@@ -1,5 +1,5 @@
 // 문서가 어느 교과·학년·학기·교육과정의 계획인지 판단하고, 여러 교과가 든 파일을 교과별로 나눈다.
-import { classifyCode, curriculumFor, extractCodes, lookupStandard, subjectOfCode, type Curriculum } from './standards';
+import { classifyCode, curriculumFor, extractCodes, lookupStandard, subjectOfCode, SUBJECTS, type Curriculum } from './standards';
 import type { ParsedDocument } from './types';
 
 /** 문서에 쓰이는 교과 이름 → DB 교과명. 긴 이름부터 맞춘다. */
@@ -13,7 +13,7 @@ const SUBJECT_ALIASES: [RegExp, string][] = [
   [/생활\s*아랍어|아랍어/, '생활 아랍어'],
   [/생활\s*베트남어|베트남어/, '생활 베트남어'],
   [/진로\s*와?\s*직업|진로/, '진로와 직업'],
-  [/기술\s*[·･ㆍ.・\s]?\s*가정|기\s*가/, '기술·가정'],
+  [/기술\s*[·･ㆍ.・⋅‧\s]?\s*가정|기\s*가/, '기술·가정'],
   [/역사/, '역사'],
   [/국어/, '국어'],
   [/수학/, '수학'],
@@ -44,8 +44,22 @@ function mapSubject(word: string): string | undefined {
   return undefined;
 }
 
+/** 명시된 과목명은 일부 단어만 보고 다른 교과에 붙이지 않는다. 학교 개설 과목도 독립 구간이다. */
+function declaredSubject(value: string): string | undefined {
+  const name = value.replace(/\s+/g, ' ').trim();
+  const compact = name.replace(/\s+/g, '');
+  if (!/^[가-힣A-Za-z][가-힣A-Za-z0-9Ⅰ-Ⅳ·･ㆍ.・⋅‧ -]{0,29}$/.test(name) || KEY_WORDS.test(compact)) return undefined;
+  if (/^(기술|가정)$/.test(compact)) return '기술·가정';
+  for (const [re, subject] of SUBJECT_ALIASES) if (re.exec(compact)?.[0] === compact) return subject;
+  return name;
+}
+
 /** 제목·머리글에서 교과명: "정보과 교수·학습", "(정보)과", "교과: 정보", "과목 정보" */
 export function subjectFromTitle(text: string): string | undefined {
+  const named = text.match(/[（(]([^()（）]{1,30})[)）]\s*과\s*(?:교\s*수|평\s*가|수업)/)
+    ?? text.match(/(?:[123]\s*학년|[12]\s*학기)\s+([가-힣A-Za-z][가-힣A-Za-z0-9Ⅰ-Ⅳ·･ㆍ.・⋅‧ -]{1,29}?)과\s*교\s*수/);
+  const subject = named && declaredSubject(named[1]);
+  if (subject) return subject;
   const t = text.replace(/수학\s*여행|정보\s*공시|개인\s*정보|지역\s*사회|외\s*국\s*어/g, ' ');
   const pats = [
     /(?:^|[\s(\d.\]【「『])([가-힣]{1,6}(?:\s*[·･ㆍ]\s*[가-힣]{1,2})?)\s*\)?\s*과\s*(?:목\s*)?(?:\)\s*)?(?:교\s*수|평\s*가|학년별|성취|수업|운영)/,
@@ -98,7 +112,7 @@ export function gradesByTable(doc: ParsedDocument, from: number, to: number): Re
       .map((x) => (x ?? '').replace(/\s+/g, ' ').trim())
       .filter((x) => x && x.length <= 80);
     const found = new Set<number>();
-    for (const m of marks) for (const g of m.matchAll(/(?:^|[^0-9])([123])\s*학년(?!\s*도)/g)) found.add(Number(g[1]));
+    for (const m of marks) for (const g of schoolGrades(m)) found.add(g);
     if (found.size === 1) cur = [...found][0];
     else if (found.size > 1) cur = undefined; // 여러 학년을 한 표에 (예: 학년별 반영비율 표)
     if (cur) out[i] = cur;
@@ -129,7 +143,9 @@ const schoolYear = (s: string) => Number(s.match(/(?<!\d)(20\d{2})\s*학\s*년\s
 const term = (s: string) => Number(s.match(/(?<!\d)([12])\s*학기/)?.[1]) || undefined;
 function schoolGrades(s: string) {
   const found = new Set<number>();
+  s = s.replace(/[（(]\s*([123])\s*[)）](?=\s*학년)/g, '$1');
   for (const m of s.matchAll(/(?<!\d)([123](?:\s*[,·ㆍ~]\s*[123])*)\s*학년(?!\s*도)/g)) {
+    if (/1\s*~\s*3/.test(m[1])) found.add(2);
     for (const digit of m[1].match(/[123]/g) ?? []) found.add(Number(digit));
   }
   return [...found];
@@ -169,7 +185,7 @@ export function detectContext(doc: ParsedDocument, from = 0, to = doc.tables.len
   const gradeCandidates = [gradesHint, schoolGrades(head.join('\n')), kv.grade?.match(/[123]/g)?.map(Number), schoolGrades(headings), schoolGrades(coverText), fileGrades];
   const grades = new Set(gradeCandidates.find((g) => g?.length));
   const scope = scopeFromHeader([...titleLines(doc, from, Math.min(to, from + 2)), ...cover], doc.fileName);
-  const subject = subjectHint ?? (kv.subject ? mapSubject(kv.subject) : undefined) ?? subjectFromTitle([...head, ...lines.slice(0, 12)].join(' \n ')) ?? subjectFromTitle(doc.fileName) ?? dominantSubject(doc, from, to) ?? subjectFromText(doc.fileName);
+  const subject = subjectHint ?? (kv.subject ? declaredSubject(kv.subject) : undefined) ?? subjectFromTitle([...head, ...lines.slice(0, 12)].join(' \n ')) ?? subjectFromTitle(doc.fileName) ?? dominantSubject(doc, from, to) ?? subjectFromText(doc.fileName);
   // 화면 제목: 계획서 제목 꼴인 줄을 먼저 (문서 끝 안내문이 첫 문단으로 잡히는 경우가 있다)
   const title = head.find((l) => PLAN_TITLE.test(l) && l.length <= 80) ?? head.find((l) => l.length <= 80) ?? head[0];
   const ctx: DocContext = { subject, grades: [...grades].sort(), year, semester, curriculumBasis: 'unknown', title, ...scope };
@@ -177,6 +193,7 @@ export function detectContext(doc: ParsedDocument, from = 0, to = doc.tables.len
   const tgSet = new Set(Object.values(tg));
   if (tgSet.size > 1) { ctx.tableGrades = tg; tgSet.forEach((g) => grades.add(g)); ctx.grades = [...grades].sort(); }
   const warnings: string[] = [];
+  if (subject && !SUBJECTS.includes(subject)) warnings.push('이 과목의 성취기준은 대조 자료에 없어 원문과 직접 비교해야 해요.');
   if (fileYear && year && fileYear !== year) warnings.push(`파일명은 ${fileYear}학년도, 본문은 ${year}학년도예요. 본문 기준으로 점검했으니 적용 학년도를 확인해 주세요.`);
   if (fileTerm && semester && fileTerm !== semester) warnings.push(`파일명과 학기가 달라 본문의 ${semester}학기를 적용했어요. 학기를 확인해 주세요.`);
   if (fileGrades.length && !fileGrades.some((g) => grades.has(g))) warnings.push(`파일명과 학년이 달라 본문의 ${ctx.grades.join('·')}학년을 적용했어요. 학년을 확인해 주세요.`);
@@ -192,7 +209,7 @@ export function detectContext(doc: ParsedDocument, from = 0, to = doc.tables.len
   return ctx;
 }
 
-const KEY_WORDS = /^(학교명?|학년도|학기|학년|과목명?|교과명?|학급|대상|지도교사|담당교사|교사|담당|시수|단위|비고)$/;
+const KEY_WORDS = /^(학교명?|학년도|학기|학년|과목명?|교과명?|학급|대상|대상학년|지도교사|담당교사|교사|담당|시수|단위|비고)$/;
 type HeaderValues = { year?: number; grade?: string; subject?: string; semester?: string };
 function headerValues(doc: ParsedDocument, from: number, to: number): HeaderValues {
   const out: HeaderValues = {};
@@ -267,14 +284,43 @@ function sectionMark(doc: ParsedDocument, i: number): { subject?: string; grades
     if (c.length < 140 && PLAN_TITLE.test(c) && !/정보\s*공시/.test(c)) {
       const subject = subjectFromTitle(c);
       if (subject) return { subject, grades: schoolGrades(c), title: c };
+      // '진로와 공동체 1 교수·학습…'처럼 '과'가 없는 제목은 바로 다음 과목명 칸과 대조한다.
+      const next = headerValues(doc, i + 1, i + 2);
+      if (next.subject && next.grade && c.includes(next.subject)) {
+        const label = declaredSubject(next.subject);
+        if (label) return { subject: label, grades: schoolGrades(c), title: c };
+      }
     }
   }
   const kv = headerValues(doc, i, i + 1);
   if (kv.subject && kv.grade) {
-    const subject = mapSubject(kv.subject);
+    const subject = declaredSubject(kv.subject);
     if (subject) return { subject, grades: (kv.grade.match(/[123]/g) ?? []).map(Number), title: `${kv.grade} ${kv.subject}` };
   }
   return null;
+}
+
+/** 표 밖의 학년별 표지. 본문의 '2학년은 …' 같은 언급과 구분하기 위해 제목·목차도 함께 확인한다. */
+function gradeCovers(doc: ParsedDocument): Map<number, number> {
+  const blocks = new Map<number, string[]>();
+  for (const { before, text } of doc.paragraphs ?? []) {
+    const lines = blocks.get(before) ?? [];
+    lines.push(text.trim());
+    blocks.set(before, lines);
+  }
+  const covers = new Map<number, number>();
+  for (const [before, lines] of blocks) {
+    const grades = new Set<number>();
+    for (const line of lines) {
+      if (/^(?:제\s*)?[123]\s*학년$/.test(line) || (PLAN_TITLE.test(line) && /계획$/.test(line))) {
+        for (const g of schoolGrades(line)) grades.add(g);
+      }
+    }
+    if (grades.size !== 1) continue;
+    if (lines.some((line) => /(?:교수|평가).{0,30}계획/.test(line))
+      || lines.some((line) => /^\d+[.)]\s*[가-힣]/.test(line))) covers.set(before, [...grades][0]);
+  }
+  return covers;
 }
 
 /**
@@ -282,8 +328,11 @@ function sectionMark(doc: ParsedDocument, i: number): { subject?: string; grades
  * 교과 계획 제목이나 "학교명 | 학년 | 과목" 머리글 표를 경계로 쓴다. 구간이 하나면 문서 전체.
  */
 export function splitSections(doc: ParsedDocument): SubjectSection[] {
-  const marks: { i: number; last: number; subject: string; grades: number[]; title: string }[] = [];
+  const marks: { i: number; last: number; subject: string; grades: number[]; title: string; cover?: number }[] = [];
+  const covers = gradeCovers(doc);
+  let cover: number | undefined;
   for (let i = 0; i < doc.tables.length; i++) {
+    cover = covers.get(i) ?? cover;
     const m = sectionMark(doc, i);
     if (!m?.subject) continue;
     const prev = marks[marks.length - 1];
@@ -291,19 +340,21 @@ export function splitSections(doc: ParsedDocument): SubjectSection[] {
     // 같은 교과라도 떨어진 곳에서 다른 학년 계획이 다시 시작하면 새 구간 (예: 1학년 계획 + 2학년 계획을 이어 붙인 파일)
     const otherGrade = prev && prev.grades.length && m.grades.length && !m.grades.some((g) => prev.grades.includes(g));
     // 앞 구간이 평가 요약표(반영비율)까지 갖춘 완결된 계획일 때만 나눈다
-    const prevComplete = prev && doc.tables.slice(prev.i, i).some((t) => t.rows.some((r) => r.some((c) => /반영\s*비율/.test(c ?? ''))));
-    if (prev && prev.subject === m.subject && !(otherGrade && i - prev.last > 2 && prevComplete)) {
+    const prevComplete = prev && doc.tables.slice(prev.i, i).some((t) => t.rows.some((r) => r.some((c) => /(?:반영|배점)\s*비율/.test(c ?? ''))));
+    const changedCover = prev?.cover && cover && prev.cover !== cover;
+    if (prev && prev.subject === m.subject && !changedCover && !(otherGrade && i - prev.last > 2 && prevComplete)) {
       prev.grades = [...new Set([...prev.grades, ...m.grades])].sort();
       prev.last = i;
       continue;
     }
-    marks.push({ i, last: i, subject: m.subject, grades: m.grades, title: m.title });
+    marks.push({ i, last: i, subject: m.subject, grades: m.grades, title: m.title, cover });
   }
   if (!marks.length) {
     const subject = detectContext(doc).subject ?? dominantSubject(doc);
     return subject ? [{ subject, grades: [], from: 0, to: doc.tables.length, title: doc.title }] : [];
   }
-  return marks.map((m, k) => ({ subject: m.subject, grades: m.grades, from: k === 0 ? 0 : m.i, to: marks[k + 1]?.i ?? doc.tables.length, title: m.title }));
+  // 교과 제목·머리글에 학년이 명시됐으면 우선 적용하고, 생략된 교과만 직전 학년 표지를 따른다.
+  return marks.map((m, k) => ({ subject: m.subject, grades: m.grades.length || !m.cover ? m.grades : [m.cover], from: k === 0 ? 0 : m.i, to: marks[k + 1]?.i ?? doc.tables.length, title: m.title }));
 }
 
 /** 하위 호환: 교과별로 한 구간씩 (같은 교과 여러 학년은 첫 구간) */

@@ -1,6 +1,6 @@
 // 맞물림 오프라인 캐시: 한 번 연 화면·예시 문서는 망이 끊겨도 다시 열린다.
 // 문서 파일(사용자가 올린 것)은 브라우저 메모리에서만 다루므로 여기 들어오지 않는다.
-const CACHE = 'matmullim-v12';
+const CACHE = 'matmullim-v13';
 // 빌드 때 vite.config.ts가 화면 조각(js·css) 목록을 채운다. 오프라인에서도 다른 화면으로 넘어갈 수 있게
 const PRECACHE = [/*__ASSETS__*/];
 const BASE = new URL('./', self.location).pathname;

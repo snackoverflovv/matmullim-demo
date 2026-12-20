@@ -2,6 +2,7 @@
 import { splitSections, type SubjectSection } from './context';
 import { extractPublic, suggestPublicPairs } from './extract-public';
 import { readExamEssay } from './exam-essay';
+import { extractCodes } from './standards';
 import { countBySeverity, runChecks } from './rules';
 import type { Card, CellRef, CheckInput, CheckResult, Extraction, ParsedDocument, Severity } from './types';
 
@@ -42,6 +43,7 @@ export function analyze(doc: ParsedDocument, section: SubjectSection): { ex: Ext
     format: 'public',
     context: ex.context,
     essay: ex.essay,
+    weightConflicts: ex.weightConflicts,
     absence: ex.absence,
     malformed: ex.malformed,
     required: ex.required,
@@ -50,7 +52,33 @@ export function analyze(doc: ParsedDocument, section: SubjectSection): { ex: Ext
     examEssay: readExamEssay(doc, section, ex.plan),
     cells: (r) => doc.tables[r.table]?.rows[r.row]?.[r.col] ?? '',
   };
-  return { ex, input, result: runChecks(input) };
+  const result = runChecks(input);
+  for (const card of result.cards) {
+    if (card.rule !== 'J4' && card.rule !== 'J5') continue;
+    // 수업 표에 나온 코드 오자가 요약표 등 다른 칸에 문장 없이 재등장해도 함께 연결한다.
+    if (card.key.startsWith('J4-typo:') || card.key.startsWith('J4-missing:')) {
+      const code = card.key.split(':')[1];
+      const refs = [...card.locations];
+      for (let table = section.from; table < section.to; table++)
+        doc.tables[table].rows.forEach((row, ri) => row.forEach((cell, col) => {
+          if (cell?.includes(code) && !refs.some((r) => r.table === table && r.row === ri && r.col === col))
+            refs.push({ doc: 'plan', table, row: ri, col });
+        }));
+      card.locations = refs;
+    }
+    const from = card.replace?.from;
+    if (!from) continue;
+    // 파일 저장 시 칸 안의 첫 일치 문구를 바꾼다. 대상이 여럿이거나 서로 다르면 수동 확인한다.
+    const refs = card.emphasis?.length ? card.emphasis : card.locations;
+    if (refs.some((ref) => {
+      const cell = input.cells!(ref);
+      return !cell.includes(from) || cell.indexOf(from) !== cell.lastIndexOf(from);
+    })) {
+      delete card.replace;
+      card.note = '같은 칸에 문구가 반복되거나 위치마다 표기가 달라요. 표시된 칸을 직접 확인해 주세요.';
+    }
+  }
+  return { ex, input, result };
 }
 
 export function reviewsFor(source: Source): Review[] {
@@ -83,12 +111,22 @@ export function editCells(review: Review, changes: { ref: CellRef; from: string;
 
 /** 카드의 '바로 고치기': card.replace를 카드 위치 칸에 적용 */
 export function applyQuickFix(review: Review, card: Card): Review {
-  if (!card.replace) return review;
-  const { from, to } = card.replace;
-  const targets = (card.emphasis?.length ? card.emphasis : card.locations).filter((l) => (review.doc.tables[l.table]?.rows[l.row]?.[l.col] ?? '').includes(from));
-  // 같은 코드가 다른 칸에도 있으면(J4 오자) 모두
-  const all = card.rule === 'J4' ? card.locations.filter((l) => (review.doc.tables[l.table]?.rows[l.row]?.[l.col] ?? '').includes(from)) : targets;
-  return editCells(review, all.map((ref) => ({ ref, from, to })), card.key);
+  // 교정지에 남아 있는 이전 카드로 중복 수정하지 않는다.
+  const current = review.result.cards.find((c) => c.key === card.key);
+  if (!current?.replace || card.replace?.from !== current.replace.from || card.replace.to !== current.replace.to) return review;
+  const { from, to } = current.replace;
+  const refs = current.emphasis?.length ? current.emphasis : current.locations;
+  const next = editCells(review, refs.map((ref) => ({ ref, from, to })), current.key);
+  if (current.rule === 'J4') {
+    // 경고가 사라져도 실제로 바꾼 자리에 대괄호가 겹치면 수정본을 채택하지 않는다.
+    if (next.result.cards.some((c) => c.key === current.key) || refs.some((ref) => {
+      const at = review.input.cells!(ref).indexOf(from);
+      const text = next.input.cells!(ref);
+      return at < 0 || !text.startsWith(to, at) || !extractCodes(text).includes(to)
+        || /[［〔【〖〚⟦\[]$/.test(text.slice(0, at)) || /^[］〕】〗〛⟧\]]/.test(text.slice(at + to.length));
+    })) return review;
+  }
+  return next;
 }
 
 /** 칸 전체를 새 글로: 앞뒤 같은 부분을 빼고 바뀐 가운데만 기록 (HWPX 패치가 문단 안에서 바꾸도록) */

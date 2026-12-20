@@ -40,6 +40,8 @@ export type Assessment = {
   method?: string;
   /** (추가 필드) 요약표 '평가 시기' 칸 원문 (예: "4월 2주", "9월 4주~10월 1주") */
   when?: string;
+  /** 한 회차의 선택형·논술형 배점에 반영비율 하나가 걸치는 경우의 열 범위 */
+  examColumns?: number[];
   /** (추가 필드) 각 값이 나온 원문 칸 */
   refs?: Partial<Record<'weightPercent' | 'maxScore' | 'method' | 'when', CellRef>>;
 };
@@ -87,6 +89,7 @@ export type Extraction = {
   context?: DocContext;
   /** (추가 필드) 요약표의 '논술형 평가 반영비율' 행 */
   essay?: EssayRow[];
+  weightConflicts?: WeightConflict[];
   /** (추가 필드) 결시자(미응시) 처리기준이 적힌 곳 */
   absence?: { found: boolean; ref?: CellRef };
   /** (추가 필드) 괄호 한쪽이 빠진 성취기준 코드 */
@@ -112,6 +115,14 @@ export type AiUse = {
 export type Malformed = { raw: string; fixed: string; ref: CellRef };
 
 export type EssayRow = { table: number; total: number; ref: CellRef; raw: string; subject?: string };
+
+export type WeightConflict = {
+  table: number;
+  kind: 'weight' | 'essay';
+  title: string;
+  quote: string;
+  locations: CellRef[];
+};
 
 // ---------- 점검 결과 ----------
 
@@ -182,6 +193,7 @@ export type CheckInput = {
   /** (추가 필드) 교과·학년·교육과정. 없으면 2022 개정 중학교 정보로 본다(예시 문서) */
   context?: DocContext;
   essay?: EssayRow[];
+  weightConflicts?: WeightConflict[];
   absence?: { found: boolean; ref?: CellRef };
   malformed?: Malformed[];
   required?: RequiredPresence;

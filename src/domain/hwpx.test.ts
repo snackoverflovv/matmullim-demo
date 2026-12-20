@@ -6,6 +6,16 @@ import { parseHwpx } from './hwpx';
 import { writeHwpx } from './hwpx-writer';
 
 describe('HWPX 파서', () => {
+  it('암호화된 본문은 건너뛰고 사유를 알리되 이미지 보호는 본문 판독을 막지 않는다', async () => {
+    const zip = new JSZip();
+    zip.file('Contents/section0.xml', '<section/>');
+    const build = (path: string) => {
+      zip.file('META-INF/manifest.xml', `<m:manifest xmlns:m="urn:m"><m:file-entry full-path="${path}"><m:encryption-data/></m:file-entry></m:manifest>`);
+      return zip.generateAsync({ type: 'uint8array' });
+    };
+    await expect(parseHwpx(await build('Contents/section0.xml'), 'plan.hwpx', 'plan')).rejects.toThrow('본문이 암호화');
+    await expect(parseHwpx(await build('BinData/image.png'), 'plan.hwpx', 'plan')).resolves.toHaveProperty('tables');
+  });
   for (const id of Object.keys(SAMPLES) as SampleId[])
     for (const kind of ['plan', 'rubric'] as const)
       it(`${SAMPLES[id].label} ${kind}: 작성한 HWPX를 다시 읽으면 fixture와 같다`, async () => {

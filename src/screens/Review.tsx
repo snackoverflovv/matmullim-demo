@@ -9,7 +9,7 @@ import { SEVERITY } from '../ui/helpers';
 import { isNarrow } from '../ui/narrow';
 import { Button, Dot, Icon } from '../ui/primitives';
 import { cellsOf, insertExample, insertPlace, isInsertCard, kindLabel } from './cardInfo';
-import { locLabel } from './locLabel';
+import { locLabel, repeatedPlaces } from './locLabel';
 import { cardPriority, Codes } from './Focus';
 import { Proof } from './Proof';
 
@@ -527,7 +527,8 @@ function IssueItem({
   const [draft, setDraft] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const insert = isInsertCard(card);
-  const loc = insert ? `넣을 곳: ${insertPlace(card)}` : card.locations[0] ? locLabel(doc, card.emphasis?.[0] ?? card.locations[0]) : '';
+  const repeated = repeatedPlaces(doc, card);
+  const loc = repeated || (insert ? `넣을 곳: ${insertPlace(card)}` : card.locations[0] ? locLabel(doc, card.emphasis?.[0] ?? card.locations[0]) : '');
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(insertExample(card));
@@ -560,7 +561,7 @@ function IssueItem({
           <span className="mt-0.5 block text-body font-bold leading-snug text-ink">
             <Codes text={card.title} />
           </span>
-          {loc && <span className="mt-0.5 block truncate text-help text-ink-3">{loc}</span>}
+          {loc && <span className={`mt-0.5 block text-help text-ink-3 ${open && repeated ? '' : 'truncate'}`}>{loc}</span>}
         </span>
       </button>
       {open && (
@@ -620,7 +621,7 @@ function IssueItem({
             <div className="flex flex-wrap items-center gap-2">
               {card.replace && (
                 <Button variant="primary" onClick={onQuickFix}>
-                  {Icon.wand()} 이 칸 바로 고치기
+                  {Icon.wand()} {repeated ? `${cellsOf(card).length}곳 함께 고치기` : '이 칸 바로 고치기'}
                 </Button>
               )}
               <Button onClick={() => setDraft(memo ?? '')}>{memo !== undefined ? '메모 고치기' : '메모하고 넘기기'}</Button>

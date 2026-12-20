@@ -4,6 +4,7 @@ import { classifyCode, curriculumFor, curriculumLabel, dbSource, lookupStandard,
 import type { DocContext } from './context';
 import { GG_AUDIT, GG_GUIDE_2026, packForContext } from './rulepacks';
 import { checkExamEssay } from './exam-essay';
+import { checkWeightConflicts } from './weight-conflicts';
 import { checkPerformance, aiGuidance } from './performance';
 import { LONG_WEEKS, parseWhen } from './schedule';
 import type {
@@ -126,6 +127,7 @@ function j12(input: CheckInput, cards: Card[], passed: PassedCheck[]) {
     const k = input.format === 'public' ? a.source.table : 'all';
     groups.set(k, [...(groups.get(k) ?? []), a]);
   }
+  const conflicts = checkWeightConflicts(input, cards);
   for (const [gk, group] of groups) {
     const weighted = group.filter((a) => a.weightPercent !== undefined);
     if (!weighted.length) continue;
@@ -145,7 +147,9 @@ function j12(input: CheckInput, cards: Card[], passed: PassedCheck[]) {
         actions: ['fix', 'memo'],
         fix: `반영비율을 더해 100%가 되게 고치세요. 지금은 ${total - 100 > 0 ? `${total - 100}%p 많아요` : `${100 - total}%p 모자라요`}.`,
       });
-    } else passed.push({ rule: 'J12-weight', label: '반영비율 합계', detail: `${weighted.length}개 평가 합계 100%` });
+    } else if (gk === 'all' || !conflicts.has(gk)) {
+      passed.push({ rule: 'J12-weight', label: '반영비율 합계', detail: `${weighted.length}개 평가 합계 100%` });
+    }
   }
 
   if (input.format === 'public') return j12Public(input, cards, passed);
@@ -509,8 +513,14 @@ export function findDiscouraged(text: string): { label: string; match: string }[
   const out: { label: string; match: string }[] = [];
   for (const line of text.split('\n')) {
     for (const p of J7_PATTERNS) {
-      const m = line.match(p.re);
+      // '읽은 분량과 감상 기록'은 독서일지 항목이다. 같은 문장에 별도의 길이 제한이 있으면 계속 검사한다.
+      const target = p.label === '분량'
+        ? line.replace(/(?:읽은|읽었던|독서한|독서)\s*분량(?=\s*(?:과|및|,|·|등|을\s*(?:기록|기입|적|작성|표시)))/g, '')
+        : line;
+      const m = target.match(p.re);
       if (!m) continue;
+      const tail = target.slice(m.index! + m[0].length).replace(/\s+/g, '');
+      if (/^(?:을|를|은|는|이|가|에따라|으로|로)?(?:채점|평가|점수|성적|배점)?(?:기준|대상|요소)?(?:으로|로|에|에서|이|가)?(?:반영|적용|포함|평가|채점)?(?:하지않|되지않|제외|아님|아니|없음|하지말)/.test(tail)) continue;
       // 영양·식품의 '1인 1회 분량', '섭취 분량' 등은 글 분량이 아니다
       if (p.label === '분량' && /(1인\s*1회|섭취|권장|식품|영양)/.test(line)) continue;
       if ((p.label === '감점' || p.label === '과제 수행률') && TASK_CONTEXT.test(line) && !/(도달|완성|수행률|완성률|달성률)/.test(m[0])) continue;
@@ -541,7 +551,7 @@ function j7(input: CheckInput, cards: Card[], passed: PassedCheck[]) {
         rule: 'J7',
         severity: 'orange',
         strength: '권고',
-        title: `‘${e.name}’ 채점기준을 ${hits.map((h) => `${h.label}(‘${h.match}’)`).join(', ')}${euro(hits[hits.length - 1].label)} 제시했어요`,
+        title: `‘${e.name}’에서 ${hits.map((h) => `‘${h.match}’`).join(', ')} 표현이 점수에 반영되는지 확인하세요`,
         locations: e.refs?.rubricText ? [e.refs.rubricText] : [a.source],
         quote: e.rubricText,
         highlights: hits.map((h) => h.match),
@@ -550,7 +560,7 @@ function j7(input: CheckInput, cards: Card[], passed: PassedCheck[]) {
           : { source: GG_2026, page: J7_PAGE, text: J7_SOURCE_TEXT, url: J7_URL, quoted: true },
         actions: ['fix', 'memo'],
         note: SCHOOL_RULE_NOTE,
-        fix: '분량·횟수 대신 성취기준의 핵심 행동이 드러나는 수준별 기술로 바꾸세요.',
+        fix: '이 표현만으로 점수를 정한다면 성취기준의 핵심 행동을 수준별로 적어 주세요. 과제 방법이나 경기 규칙만 설명한 경우에는 원문을 유지하세요.',
       });
     }
   if (checked && !cards.some((c) => c.rule === 'J7'))
@@ -629,9 +639,18 @@ function sameEnding(from: string, to: string): string {
  * (2) 한 문서 안에서 같은 코드를 고시 원문과 다른 문장으로도 적었으면 회색.
  * 재구성·학년 불명 등 원문 일치를 입증할 수 없는 경우에는 교사에게 확인을 요청한다.
  */
+function wording(s: string) {
+  // 같은 구두점의 문자인코딩 차이만 없앤다. 숫자, 단어, 구두점의 유무는 그대로 둔다.
+  return s.normalize('NFC').replace(/[\s\u200B\uFEFF]+/g, '').replace(/[⋅ㆍ‧∙・･․]/g, '·')
+    .replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/，/g, ',').replace(/[.。．]$/, '');
+}
 function sameWording(a: string, b: string) {
-  const clean = (s: string) => s.normalize('NFC').replace(/\s+/g, '').replace(/[⋅ㆍ‧∙・･]/g, '·').replace(/[.。]$/, '');
-  return !!clean(a) && clean(a) === clean(b);
+  return !!wording(a) && wording(a) === wording(b);
+}
+
+/** 문구는 한 번만 예시로 보여도 원문 위치는 서로 다른 칸마다 남긴다. */
+function distinctCells(items: { ref: CellRef }[]): CellRef[] {
+  return [...new Map(items.map(({ ref }) => [[ref.doc, ref.table, ref.row, ref.col].join(':'), ref])).values()];
 }
 
 function j5(input: CheckInput, cards: Card[], passed: PassedCheck[]) {
@@ -658,7 +677,7 @@ function j5(input: CheckInput, cards: Card[], passed: PassedCheck[]) {
         severity: 'red',
         strength: '사실',
         title: `${code} 문장이 ${curriculumLabel(there.curriculum)} 교육과정 문장이에요`,
-        locations: old.map((o) => o.ref),
+        locations: distinctCells(old),
         quote: `문서: ${old[0].text}\n${curriculumLabel(here.curriculum)} 원문: ${here.text}`,
         basis: {
           source: dbSource(here.curriculum, here.subject),
@@ -693,7 +712,7 @@ function j5(input: CheckInput, cards: Card[], passed: PassedCheck[]) {
       cards.push({
         key: 'J5-check:' + code, rule: 'J5', severity: 'gray', strength: '사실',
         title: code + (sameOther ? ' 문장이 다른 교육과정의 원문과 같아요. 적용 학년을 확인해 주세요' : '의 성취기준 문장을 확인해 주세요'),
-        locations: uncertain.map((it) => it.ref),
+        locations: distinctCells(uncertain),
         quote: '문서: ' + example.text + (reference ? '\n' + curriculumLabel(reference.curriculum) + ' 원문: ' + reference.text : ''),
         basis: { source: reference ? dbSource(reference.curriculum, reference.subject) : '중학교 2015·2022 개정 교육과정 성취기준',
           text: reference ? '문장이 고시 원문과 달라요. 수업에 맞게 재구성한 문장일 수 있어요.' : '이 칸에 적용할 교육과정을 확정할 수 없어요.' },
@@ -701,10 +720,10 @@ function j5(input: CheckInput, cards: Card[], passed: PassedCheck[]) {
       });
       continue;
     }
-    const variants = [...new Map(differ.map((d) => [d.text.replace(/\s/g, ''), d])).values()];
+    const variants = [...new Map(differ.map((d) => [wording(d.text), d])).values()];
     // 다르게 적은 문장이 사실은 다른 성취기준(다른 코드, 또는 다른 교육과정)의 원문과 같은지
     // 그 칸의 학년(적용 교육과정)을 알 때만 판정한다. 같은 코드의 다른 교육과정 문장은 위 (1)에서 다룬다.
-    const other = ctx.subject && variants[0].grade && variants[0].cur
+    const other = variants.length === 1 && ctx.subject && variants[0].grade && variants[0].cur
       ? (['2022', '2015'] as Curriculum[])
           .flatMap((c) => standardsFor(ctx.subject!, c))
           .filter((st) => st.code !== code)
@@ -722,7 +741,7 @@ function j5(input: CheckInput, cards: Card[], passed: PassedCheck[]) {
         title: oldCur
           ? `${code} 자리에 ${curriculumLabel(other.curriculum)} ${other.code} 문장을 적었어요`
           : `${code} 자리에 다른 성취기준 ${other.code}의 문장을 적었어요`,
-        locations: variants.map((v) => v.ref),
+        locations: distinctCells(differ),
         quote: `문서: ${variants[0].text}\n${curriculumLabel(other.curriculum)} ${other.code} 원문: ${other.text}\n${curriculumLabel(pick.curriculum)} ${code} 원문: ${official}`,
         basis: { source: dbSource(pick.curriculum, pick.subject), text: `문서의 문장은 ${curriculumLabel(other.curriculum)} ${other.code}의 고시 문장과 같습니다. ${code}의 고시 문장과는 다릅니다.` },
         actions: ['fix', 'memo'],
@@ -737,13 +756,13 @@ function j5(input: CheckInput, cards: Card[], passed: PassedCheck[]) {
       severity: 'gray',
       strength: '사실',
       title: `${code}를 고시 원문과 다른 문장으로도 적었어요`,
-      locations: [...match.map((m) => m.ref), ...variants.map((v) => v.ref)],
-      emphasis: variants.map((v) => v.ref),
+      locations: distinctCells([...match, ...differ]),
+      emphasis: distinctCells(differ),
       quote: `고시 원문: ${official}\n다르게 적은 곳: ${variants.map((v) => v.text).join(' / ')}`,
       basis: { source: dbSource(pick.curriculum, pick.subject), text: '같은 문서 안에서 같은 코드가 서로 다른 문장으로 적혀 있습니다. 다른 코드의 문장을 옮겨 적었거나 성취기준을 재구성했을 수 있습니다.' },
       actions: ['fix', 'memo'],
       fix: `${code} 문장을 고시 원문으로 맞추세요. 의도한 재구성이라면 메모하고 넘기세요.`,
-      replace: { from: variants[0].text, to: sameEnding(variants[0].text, official) },
+      replace: variants.length === 1 ? { from: variants[0].text, to: sameEnding(variants[0].text, official) } : undefined,
     });
   }
   if (checked && !cards.some((c) => c.rule === 'J5')) passed.push({ rule: 'J5', label: '성취기준 문구', detail: `코드 ${checked}개 문구가 고시 원문과 일치` });
@@ -763,6 +782,10 @@ function j13(input: CheckInput, cards: Card[], passed: PassedCheck[], pending: s
   const start = pending.length;
   // 표에 별도로 명시된 학기 논술형 비율은 독립적으로 대조한다.
   for (const e of input.essay ?? []) {
+    if (input.weightConflicts?.some((x) => x.table === e.table && x.kind === 'essay')) {
+      pending.push('논술형 세부 비율과 합계를 대조한 뒤 하한을 다시 점검하세요.');
+      continue;
+    }
     // 표의 성취기준 코드로 본 교과가 문서 교과와 다르면 그 교과 기준으로 (체육·예술 20%)
     const subj = e.subject ?? ctx.subject ?? '';
     const arts = pack.essayMin.artsSubjects.includes(subj) || (!e.subject && pack.essayMin.artsSubjects.includes(ctx.subject ?? ''));
@@ -792,6 +815,10 @@ function j13(input: CheckInput, cards: Card[], passed: PassedCheck[], pending: s
   for (const a of input.plan) byTable.set(a.source.table, [...(byTable.get(a.source.table) ?? []), a]);
   for (const [t, as] of byTable) {
     if (!input.essay?.some((e) => e.table === t)) pending.push('학기 논술형 반영비율을 읽지 못했어요. 요약표를 확인하세요.');
+    if (input.weightConflicts?.some((x) => x.table === t && x.kind === 'weight')) {
+      pending.push('상단과 세부 반영비율을 대조한 뒤 수행평가 비율을 다시 점검하세요.');
+      continue;
+    }
     if (!validWeights(as)) {
       pending.push('반영비율 합계를 확인한 뒤 수행평가 비율을 다시 점검하세요.');
       continue;
@@ -1009,17 +1036,17 @@ function j4fmt(input: CheckInput, cards: Card[]) {
   for (const m of input.malformed ?? []) by.set(m.raw, [...(by.get(m.raw) ?? []), m]);
   for (const [raw, ms] of by) {
     const fixed = ms[0].fixed;
-    const missing = raw.startsWith('[') ? '닫는 괄호 ‘]’' : '여는 괄호 ‘[’';
+    const missing = /^\d/.test(raw);
     cards.push({
       key: `J4-bracket:${raw}`,
       rule: 'J4',
       severity: 'red',
       strength: '사실',
-      title: `‘${raw}’에 ${missing}가 빠졌어요`,
-      locations: ms.map((m) => m.ref),
+      title: missing ? `‘${raw}’에 여는 괄호 ‘[’가 빠졌어요` : `‘${raw}’의 괄호를 대괄호 한 쌍으로 맞춰 주세요`,
+      locations: distinctCells(ms),
       quote: `문서에 적힌 글자: ${raw} → ${fixed}`,
       highlights: [raw],
-      basis: { source: sourceOf(ctxOf(input)), text: `괄호를 채운 ${fixed}는 실제 성취기준 코드입니다. 괄호가 빠지면 코드로 읽히지 않아 성취기준–평가 연결 점검에서도 빠집니다.` },
+      basis: { source: sourceOf(ctxOf(input)), text: `고시의 성취기준 코드는 ${fixed}입니다. 괄호가 빠지거나 모양이 다르면 성취기준과 평가를 연결할 때 누락될 수 있습니다.` },
       actions: ['fix', 'memo'],
       fix: `${raw}를 ${fixed}로 고치세요.`,
       replace: { from: raw, to: fixed },

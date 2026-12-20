@@ -9,7 +9,7 @@ import { counts, resolvedCards, sectionLabel, type Review } from '../domain/work
 import { SEVERITY } from '../ui/helpers';
 import { Button, Icon } from '../ui/primitives';
 import { insertPlace, isInsertCard, kindLabel } from './cardInfo';
-import { locLabel } from './locLabel';
+import { locLabel, repeatedPlaces } from './locLabel';
 import { STATUS_LABEL, statusOf } from './Overview';
 
 const ORDER: Severity[] = ['red', 'orange', 'gray', 'yellow'];
@@ -343,7 +343,7 @@ function ReportPage({ r, now, breakBefore }: { r: Review; now: Date; breakBefore
                     </td>
                     <td className="border border-[#c5ced8] px-2 py-1.5">
                       <div className="font-bold">{x.title}</div>
-                      {isInsertCard(x) ? <div className="text-ink-3">넣을 곳: {insertPlace(x)}</div> : x.locations[0] && <div className="text-ink-3">{locLabel(r.doc, x.emphasis?.[0] ?? x.locations[0])}</div>}
+                      {isInsertCard(x) ? <div className="text-ink-3">넣을 곳: {insertPlace(x)}</div> : x.locations[0] && <div className="text-ink-3">{repeatedPlaces(r.doc, x) || locLabel(r.doc, x.emphasis?.[0] ?? x.locations[0])}</div>}
                       {x.fix && <div className="mt-0.5 text-ink-2">→ {x.fix}</div>}
                     </td>
                     <td className="border border-[#c5ced8] px-2 py-1.5 text-ink-2">

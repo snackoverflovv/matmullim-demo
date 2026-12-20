@@ -72,8 +72,23 @@ function parseTable(tbl: El, title: string): ParsedTable {
   return { title, rows: rows.map((r) => Array.from({ length: width }, (_, i) => r[i] ?? '')), spans };
 }
 
+export class EncryptedHwpxError extends Error {
+  constructor() {
+    super('본문이 암호화된 HWPX라 점검하지 못했어요. 열람 권한이 있는 암호 없는 사본을 선택해 주세요.');
+  }
+}
+
 export async function parseHwpx(data: ArrayBuffer | Uint8Array, fileName: string, doc: DocKind): Promise<ParsedDocument> {
   const zip = await readZip(data);
+  // 암호화된 본문은 빈 문서나 부분 점검으로 처리하지 않는다. 이미지의 암호화만으로는 제외하지 않는다.
+  const manifest = await zip.file('META-INF/manifest.xml')?.async('string');
+  if (manifest?.includes('encryption-data')) {
+    const root = (await xmlParser()).parseFromString(manifest, 'text/xml').documentElement as unknown as El;
+    for (const entry of kids(root, 'file-entry')) {
+      const path = entry.getAttribute('full-path') || entry.getAttribute('manifest:full-path') || entry.getAttribute('odf:full-path') || '';
+      if (/^Contents\/section\d+\.xml$/i.test(path) && kids(entry, 'encryption-data').length) throw new EncryptedHwpxError();
+    }
+  }
   const sections = Object.keys(zip.files)
     .filter((n) => /^Contents\/section\d+\.xml$/i.test(n))
     .sort((a, b) => Number(a.match(/(\d+)\.xml$/i)![1]) - Number(b.match(/(\d+)\.xml$/i)![1]));

@@ -7,7 +7,8 @@ const OUTSIDE = /가정에서|집에서|집에가서|학교밖에서|교외에�
 const MEMORY = /암기|외워|외운|외우|암송/;
 const SCORING = /채점|평가(?:한|함|하|대상|요소|기준|에반영)|배점|점수|성적에반영|\d+점/;
 const IN_CLASS = /수업(?:시간)?(?:중|내|에)|교실에서|학교에서/;
-const EXCLUDED = /금지|지양|하지않|하지못|하지말|하지아니|실시안함|불가|허용하지|미실시|반영안함|제외|참고(?:자료)?로만|점수와무관|(?:평가|채점)(?:대상|요소)?(?:이|가)?아(?:니|님)/;
+const EXCLUDED = /금지|지양|하(?:지|지는)(?:않|못|말|아니)|실시안함|불가|미실시|반영안함|제외|참고(?:자료)?로만|점수와무관|(?:반영|포함|채점|평가|인정|부여)(?:되(?:지|지는)(?:않|못|아니)|되지않음|안됨|안함|하지않음)|(?:평가|채점)(?:대상|요소)?(?:이|가)?아(?:니|님)/;
+const PRODUCT = /보고서|활동지|포스터|과제물|영상|동영상|결과물|산출물|발표문|독후감|제작물|작품|실험일지|감상문|글쓰기|그림|포트폴리오/g;
 
 export function performanceCells(doc: ParsedDocument, assessTables: Set<number>) {
   const out: { text: string; ref: CellRef }[] = [];
@@ -46,8 +47,33 @@ function outsideWork(s: string): boolean {
 function recallOnly(s: string): boolean {
   if (!MEMORY.test(s)) return false;
   const prepared = OUTSIDE.test(s) || /사전|미리|전날|수업전|평가전|외워오|외워와|암기해오|암기해와/.test(s);
-  const reproduce = /그대로|틀리지않고|빠짐없이|재현|토씨|정확히(?:암송|외우|외운|암기)|암기(?:한)?(?:정도|여부)|암송(?:한)?(?:정도|여부)/.test(s);
+  const reproduce = /그대로|틀리지않고|빠짐없이|재현|토씨|정확(?:히|하게|한발음으로)(?:암송|외우|외운|암기)|암기(?:한)?(?:정도|여부)|암송(?:한)?(?:정도|여부)/.test(s);
   return prepared && reproduce && (SCORING.test(s) || /발표|암송|말하기|받아쓰기|재현/.test(s));
+}
+
+// 한 칸에 '무엇을 만들었나'와 '무엇을 채점하나'를 두 문장으로 쓰는 경우가 있다.
+// 동일한 산출물이나 명시적 지시어가 있어야 묶는다. 문단·목록·다른 과제를 넘지 않는다.
+function taskStatements(text: string): string[] {
+  const result: string[] = [];
+  for (const block of text.split(/[•∙▸]|\n(?=[가-힣]\)|[-※○])/)) {
+    const parts = [...block.matchAll(/[^.!?。]+/g)];
+    for (let i = 0; i < parts.length; i++) {
+      const cur = parts[i], next = parts[i + 1];
+      const a = cur[0].replace(/\s/g, '');
+      if (next && (OUTSIDE.test(a) || MEMORY.test(a)) && !EXCLUDED.test(a) && !SCORING.test(a)) {
+        const b = next[0].replace(/\s/g, '');
+        const sameProduct = a.match(PRODUCT)?.some((word) => b.includes(word))
+          || /^(?:이를|그것을|해당(?:결과물|과제)|이(?:결과물|과제)|그(?:완성도|결과물))/.test(b);
+        if (sameProduct && !OUTSIDE.test(b) && (SCORING.test(b) || EXCLUDED.test(b))) {
+          result.push(block.slice(cur.index, next.index! + next[0].length).trim());
+          i++;
+          continue;
+        }
+      }
+      result.push(cur[0].trim());
+    }
+  }
+  return result;
 }
 
 /** J20은 확인을 요청하는 규칙이다. 표현을 못 찾았다는 이유로 정상 처리하지 않는다. */
@@ -56,8 +82,7 @@ export function checkPerformance(input: CheckInput, cards: Card[], _passed: Pass
   if (!pack || input.format !== 'public') return;
   for (const { text, ref } of input.performance ?? []) {
     const found = new Set<string>();
-    for (const line of text.split(/[.!?。•∙▸]|\n(?=[가-힣]\)|[-※○])/)) {
-      const quote = line.trim();
+    for (const quote of taskStatements(text)) {
       const s = quote.replace(/\s/g, '');
       if (!s || EXCLUDED.test(s) || /^\[\d/.test(s)) continue;
       const kind = recallOnly(s) ? 'recall' : outsideWork(s) ? 'outside' : undefined;
