@@ -1,6 +1,7 @@
 // 휴대폰 점검 화면: 지적을 한 장씩. 무엇이 문제인지 → 내 문서의 그 문장(교정지) → 근거 → 고치기.
 // 포스터 QR로 들어온 사람이 30초 안에 "무엇을, 왜, 어떻게"를 보고 직접 한 번 고쳐 보게 하는 화면이다.
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { scopeLabel } from '../domain/rulepacks';
 import { coverageText, reviewCoverage } from '../domain/coverage';
 import { curriculumLabel } from '../domain/standards';
 import type { Card, RuleId, Severity } from '../domain/types';
@@ -29,6 +30,8 @@ export const TOPIC: Record<RuleId, string> = {
   J16: 'AI 활용 수행평가',
   J17: '계획에 넣을 내용',
   J18: '정기시험',
+  J19: '정기시험 논술형 문항',
+  J20: '수행평가 운영 방식',
   S5: '제안',
 };
 
@@ -223,6 +226,7 @@ export default function Focus({ review, fromPoster, onQuickFix, onWhole, onUploa
         )}
 
         <header className="px-5 pt-6">
+          <p className="mb-1 text-[13px] text-ink-3">{scopeLabel(review.ex.context)}</p>
           {coverage === 'partial' && <p className="mb-3 text-[14px] leading-[21px] text-ink-2">{coverageText(review)}</p>}
           <p className="flex min-w-0 items-center gap-1.5 whitespace-nowrap text-[13px] font-semibold">
             {isFixed ? (

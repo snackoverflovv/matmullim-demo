@@ -34,7 +34,7 @@ export default function Compare({ initialCode, initialSubject, onBack }: Props) 
       </button>
       <h1 className="mt-2 text-title font-bold tracking-[-0.02em] text-ink narrow:text-key">2015·2022 개정 성취기준 나란히 보기</h1>
       <p className="mt-2 text-body text-ink-2">
-        2026학년도 중학교는 1·2학년이 2022 개정, 3학년이 2015 개정을 적용해요. 같은 코드라도 문장이 달라서, 작년 계획서를 고쳐 쓰면 옛 문장이 남기 쉬워요.
+        2026학년도 중학교는 1·2학년이 2022 개정, 3학년이 2015 개정을 적용해요. 2027학년도부터는 중학교 전 학년이 2022 개정을 적용해요. 작년 계획서를 고쳐 쓸 때는 같은 코드의 문장도 비교해 보세요.
       </p>
 
       <div className="mt-6 flex flex-wrap items-end gap-3 border-b border-ink pb-4">

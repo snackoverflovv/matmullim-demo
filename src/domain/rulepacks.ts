@@ -1,3 +1,5 @@
+import type { DocContext } from './context';
+
 // 시도·학년도별 규칙팩. 지침 원문 문장과 쪽수를 그대로 둔다(지어내지 않는다).
 // 지금은 경기도교육청 2026학년도 중학교만 있다. 다른 시도·학년도는 같은 모양으로 추가한다.
 // 쪽수는 문서에 찍힌 쪽 번호다(시행지침 PDF는 앞 표지 4쪽을 빼고 센다).
@@ -61,6 +63,19 @@ export const RULE_PACKS = [GG_2026_MIDDLE];
 /** 문서 학년도에 맞는 규칙팩 (없으면 undefined → 지침 수치 규칙은 건너뜀) */
 export function packFor(year?: number): RulePack | undefined {
   return RULE_PACKS.find((p) => p.year === year);
+}
+
+/** 지역·학교급이 생략된 계획서는 서비스의 기본 범위인 경기 중학교를 가정한다. */
+export function packForContext(ctx?: DocContext): RulePack | undefined {
+  if (ctx?.region && ctx.region !== '경기') return undefined;
+  if (ctx?.schoolLevel && ctx.schoolLevel !== '중학교') return undefined;
+  return packFor(ctx?.year);
+}
+
+export function scopeLabel(ctx?: DocContext): string {
+  const pack = packForContext(ctx);
+  if (!pack) return '지역 지침 미적용';
+  return ctx?.region ? pack.name : pack.name + ' (지역 미표기)';
 }
 
 /** 경기도교육청 「2026학년도 중등 학생평가 및 학업성적관리 이해하기」 (중·고 공통 해설 자료) */

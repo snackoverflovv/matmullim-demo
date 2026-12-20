@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { curriculumLabel, STANDARD_COUNT } from '../domain/standards';
-import { packFor } from '../domain/rulepacks';
+import { packForContext, scopeLabel } from '../domain/rulepacks';
 import { coverageText, reviewCoverage } from '../domain/coverage';
 import { downloadLabel } from '../domain/export-status';
 import type { Card, CellRef, ParsedDocument, ParsedTable, Severity } from '../domain/types';
@@ -119,7 +119,7 @@ export default function Review({ review, onQuickFix, onEditCell, onMemo, onMap, 
   const editedCells = new Set(review.edits.map((e) => `${e.table}-${e.row}-${e.col}`));
   const selected = cards.find((c) => c.key === sel);
   const selCells = new Set((selected ? cellsOf(selected) : []).map(rk));
-  const insertAfter = selected && isInsertCard(selected) ? selected.locations[0]?.table : undefined;
+  const insertAfter = selected?.rule === 'J14' ? selected.locations[0]?.table : undefined;
 
   /** 칸을 문서 가운데로: 화면 밖이면 바로, 안이면 부드럽게. 그다음 잠깐 깜빡 */
   const reveal = (c: Card | undefined) => {
@@ -189,7 +189,7 @@ export default function Review({ review, onQuickFix, onEditCell, onMemo, onMap, 
   };
 
   const ctx = ex.context;
-  const pack = packFor(ctx?.year);
+  const pack = packForContext(ctx);
   const coverage = reviewCoverage(review);
   const visible = numbered.filter((x) => filter === 'all' || x.c.severity === filter);
   const title = (ctx?.title || section.title || review.source.name).replace(/\s+/g, ' ');
@@ -214,9 +214,10 @@ export default function Review({ review, onQuickFix, onEditCell, onMemo, onMap, 
               </h1>
               <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-2 text-help text-ink-3 narrow:mt-1.5 narrow:gap-1.5">
                 <Chip>{sectionLabel(review)}</Chip>
-                {ctx?.curriculum && ctx.curriculum !== 'mixed' && <Chip tone="blue">{curriculumLabel(ctx.curriculum)} 교육과정</Chip>}
-                {ctx?.curriculum === 'mixed' && <Chip tone="blue">2015·2022 개정 혼재</Chip>}
-                {pack && <Chip tone="green">규칙팩 {pack.name}</Chip>}
+                {(!ctx?.schoolLevel || ctx.schoolLevel === '중학교') && ctx?.curriculum && ctx.curriculum !== 'mixed' && <Chip tone="blue">{curriculumLabel(ctx.curriculum)} 교육과정</Chip>}
+                {(!ctx?.schoolLevel || ctx.schoolLevel === '중학교') && ctx?.curriculum === 'mixed' && <Chip tone="blue">2015·2022 개정 혼재</Chip>}
+                {ctx?.year && <Chip>{ctx.year}학년도</Chip>}
+                <Chip tone={pack ? 'green' : undefined}>{scopeLabel(ctx)}</Chip>
                 <span className="truncate narrow:basis-full">{review.source.name}</span>
               </div>
             </div>
@@ -326,7 +327,7 @@ export default function Review({ review, onQuickFix, onEditCell, onMemo, onMap, 
                     />
                     {insertAfter === ti && (
                       <div className="-mt-3 mb-6 rounded-md border-2 border-dashed border-sev-gray bg-[#f1f3f5] px-3 py-2 text-[13px] font-bold text-ink-2">
-                        여기에 결시자 처리기준 문장을 넣으세요
+                        {selected && insertPlace(selected)}에 필요한 문장을 추가해 주세요
                       </div>
                     )}
                   </div>
@@ -462,7 +463,7 @@ export default function Review({ review, onQuickFix, onEditCell, onMemo, onMap, 
             )}
           </div>
           <div className="shrink-0 border-t border-line bg-canvas px-5 py-2.5 text-help text-ink-3 narrow:px-4">
-            성취기준 {(STANDARD_COUNT['2015'] + STANDARD_COUNT['2022']).toLocaleString()}개(2015·2022 개정 중학교 전 교과){pack ? ` · ${pack.source}` : ''}
+            {ctx?.schoolLevel && ctx.schoolLevel !== '중학교' ? '문서 내부 숫자 대조' : '성취기준 ' + (STANDARD_COUNT['2015'] + STANDARD_COUNT['2022']).toLocaleString() + '개(2015·2022 개정 중학교 전 교과)'}{pack ? ` · ${pack.source}` : ''}
           </div>
         </aside>
       </div>

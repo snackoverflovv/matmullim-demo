@@ -95,6 +95,8 @@ export type Extraction = {
   required?: RequiredPresence;
   /** (추가 필드) AI 도구를 쓰는 수행평가와 관리 방안 문구 */
   ai?: AiUse;
+  /** 이 교과의 수행평가 과제와 채점 근거가 담긴 칸 */
+  performance?: { text: string; ref: CellRef }[];
 };
 
 export type RequiredPresence = { key: string; label: string; found: boolean }[];
@@ -116,7 +118,7 @@ export type EssayRow = { table: number; total: number; ref: CellRef; raw: string
 export type Severity = 'red' | 'orange' | 'gray' | 'yellow';
 export type Strength = '사실' | '의무' | '권고' | '제안';
 export type Action = 'fix' | 'memo' | 'link';
-export type RuleId = 'J4' | 'J5' | 'J7' | 'J12' | 'J6' | 'S5' | 'J13' | 'J14' | 'J15' | 'J16' | 'J17' | 'J18';
+export type RuleId = 'J4' | 'J5' | 'J7' | 'J12' | 'J6' | 'S5' | 'J13' | 'J14' | 'J15' | 'J16' | 'J17' | 'J18' | 'J19' | 'J20';
 
 export type Basis = {
   /** 규칙 출처 (문서명) */
@@ -184,10 +186,13 @@ export type CheckInput = {
   malformed?: Malformed[];
   required?: RequiredPresence;
   ai?: AiUse;
+  /** 이 교과의 수행평가 과제와 채점 근거가 담긴 칸 */
+  performance?: { text: string; ref: CellRef }[];
   /** (추가 필드) 원문 칸 글자 읽기 (바로 고치기 가능 여부 판단용) */
   cells?: (ref: CellRef) => string;
+  examEssay?: import('./exam-essay').ExamEssayEvidence;
 };
 
 export type PassedCheck = { rule: RuleId | 'J12-weight'; label: string; detail: string };
 
-export type CheckResult = { cards: Card[]; passed: PassedCheck[] };
+export type CheckResult = { cards: Card[]; passed: PassedCheck[]; pending?: string[] };

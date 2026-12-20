@@ -74,6 +74,11 @@ export type DocContext = {
   grades: number[];
   year?: number;
   semester?: number;
+  /** 문서에서 명시적으로 확인한 범위. 지역을 쓰지 않은 문서는 화면에 기본 기준을 밝힌다. */
+  region?: string;
+  schoolLevel?: '초등학교' | '중학교' | '고등학교' | '특수학교';
+  freeSemester?: boolean;
+  scopeWarnings?: string[];
   curriculum?: Curriculum | 'mixed';
   /** 교육과정을 무엇으로 판단했는지 */
   curriculumBasis: 'year-grade' | 'codes' | 'unknown';
@@ -103,40 +108,79 @@ export function gradesByTable(doc: ParsedDocument, from: number, to: number): Re
 
 function titleLines(doc: ParsedDocument, from = 0, to = doc.tables.length): string[] {
   const out: string[] = [];
-  if (from === 0 && doc.title) out.push(doc.title);
+  // PDF 변환기는 문서 제목에 파일명을 넣는다. 본문 학년도를 가리지 않도록 분리한다.
+  if (from === 0 && doc.title && doc.title !== doc.fileName) out.push(doc.title);
+  for (const p of doc.paragraphs ?? []) {
+    if (p.before >= from && p.before < Math.min(from + 2, to) && p.text.length <= 160) out.push(p.text);
+  }
   for (let i = from; i < to; i++) {
     const t = doc.tables[i];
     if (!t) continue;
     if (t.title) out.push(t.title);
+    if (i === from && /^\d+쪽$/.test(t.title) && t.rows[0]?.[0]?.length >= 160) out.push(t.rows[0][0].slice(0, 180));
     // 제목·머리글 표는 보통 6줄 이하 (빈 줄로 높이를 잡은 제목 상자 포함)
     if (t.rows.length <= 6) for (const r of t.rows) for (const c of r) if (c && c.length < 160) out.push(c);
   }
-  return out.map((s) => s.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  return [...new Set(out.map((s) => s.replace(/\s+/g, ' ').trim()).filter(Boolean))];
+}
+
+// 2022 개정, 2015-74호 같은 교육과정 표기는 학년도로 읽지 않는다.
+const schoolYear = (s: string) => Number(s.match(/(?<!\d)(20\d{2})\s*학\s*년\s*도/)?.[1]) || undefined;
+const term = (s: string) => Number(s.match(/(?<!\d)([12])\s*학기/)?.[1]) || undefined;
+function schoolGrades(s: string) {
+  const found = new Set<number>();
+  for (const m of s.matchAll(/(?<!\d)([123](?:\s*[,·ㆍ~]\s*[123])*)\s*학년(?!\s*도)/g)) {
+    for (const digit of m[1].match(/[123]/g) ?? []) found.add(Number(digit));
+  }
+  return [...found];
+}
+
+/** 지역명·교육청이 명시된 경우만 사용한다. 학교 이름만으로 관할 시도를 추정하지 않는다. */
+function regionOf(s: string): string | undefined {
+  const named = s.match(/(서울|부산|인천|대구|대전|광주|울산|세종|경기|강원|충청북|충청남|충북|충남|전라북|전라남|전북|전남|경상북|경상남|경북|경남|제주)(?=[ \t]*(?:특별자치[시도]|특별시|광역시|도|시?교육(?:지원)?청))/);
+  if (named) return named[1].replace(/^(충|전|경)[청라상]([남북])$/, '$1$2');
+  return s.match(/(?:시\s*도|지역|교육청)\s*[:：]?\s*(서울|부산|인천|대구|대전|광주|울산|세종|경기|강원|충북|충남|전북|전남|경북|경남|제주)(?![가-힣])/)?.[1];
+}
+
+function scopeFromHeader(lines: string[], fileName: string) {
+  const header = lines.join('\n');
+  const region = regionOf(header) ?? regionOf(fileName);
+  const level = (s: string) => s.replace(/[ \t]/g, '').match(/초등학교|중학교|고등학교|특수학교/)?.[0] as DocContext['schoolLevel'];
+  const schoolLevel = level(header) ?? level(fileName);
+  const freeSemester = [...lines, fileName].some((s) => /자유학[기년](?!제외|미운영|아님)/.test(s.replace(/\s+/g, '')));
+  return { region, schoolLevel, freeSemester };
 }
 
 /** 문서(또는 표 구간)의 교과·학년·학기·교육과정 */
 export function detectContext(doc: ParsedDocument, from = 0, to = doc.tables.length, subjectHint?: string, gradesHint?: number[]): DocContext {
   const lines = titleLines(doc, from, Math.min(to, from + 12));
   const head = lines.filter((l) => PLAN_TITLE.test(l) || /학년도/.test(l)).slice(0, 6);
-  const all = [doc.fileName, ...head, ...lines.slice(0, 20)].join(' \n ');
-  const year = Number(all.match(/(20\d\d)\s*학년도/)?.[1] ?? all.match(/(20\d\d)/)?.[1]) || undefined;
-  const semester = Number(all.match(/([12])\s*학기/)?.[1]) || undefined;
-  const grades = new Set<number>();
-  for (const m of [...head.join(' '), doc.fileName].join(' ').matchAll(/([123])\s*학년/g)) grades.add(Number(m[1]));
-  // "1·2학년", "1, 3학년"
-  for (const m of head.join(' ').matchAll(/([123])\s*[,·ㆍ~]\s*([123])\s*학년/g)) { grades.add(Number(m[1])); grades.add(Number(m[2])); }
   // "학교명 | 학년 | 과목 | 학기" 머리글 행과 그 아래 값 행
   const kv = headerValues(doc, from, Math.min(to, from + 8));
-  if (kv.grade) for (const g of kv.grade.match(/[123]/g) ?? []) grades.add(Number(g));
-  if (gradesHint?.length) { grades.clear(); gradesHint.forEach((g) => grades.add(g)); }
-  const semester2 = semester ?? (Number(kv.semester?.match(/[12]/)?.[0]) || undefined);
+  // 교과 구간의 제목과 머리글을 우선한다. 합본은 표지의 공통 정보도 참고한다.
+  const cover = from > 0 ? titleLines(doc, 0, Math.min(from, 2)) : [];
+  const headings = [...head.filter((s) => PLAN_TITLE.test(s)), ...head, ...lines.slice(0, 10)].join('\n');
+  const coverText = cover.join('\n');
+  const fileYear = schoolYear(doc.fileName) ?? (Number(doc.fileName.match(/(?<!\d)(20\d{2})(?!\d|[ _.-]*(?:개정|고시|교육과정)|-\d)/)?.[1]) || undefined);
+  const fileTerm = term(doc.fileName);
+  const fileGrades = schoolGrades(doc.fileName);
+  const year = schoolYear(headings) ?? kv.year ?? schoolYear(coverText) ?? fileYear;
+  const semester = term(headings) ?? (Number(kv.semester?.match(/[12]/)?.[0]) || undefined) ?? term(coverText) ?? fileTerm;
+  const gradeCandidates = [gradesHint, schoolGrades(head.join('\n')), kv.grade?.match(/[123]/g)?.map(Number), schoolGrades(headings), schoolGrades(coverText), fileGrades];
+  const grades = new Set(gradeCandidates.find((g) => g?.length));
+  const scope = scopeFromHeader([...titleLines(doc, from, Math.min(to, from + 2)), ...cover], doc.fileName);
   const subject = subjectHint ?? (kv.subject ? mapSubject(kv.subject) : undefined) ?? subjectFromTitle([...head, ...lines.slice(0, 12)].join(' \n ')) ?? subjectFromTitle(doc.fileName) ?? dominantSubject(doc, from, to) ?? subjectFromText(doc.fileName);
   // 화면 제목: 계획서 제목 꼴인 줄을 먼저 (문서 끝 안내문이 첫 문단으로 잡히는 경우가 있다)
   const title = head.find((l) => PLAN_TITLE.test(l) && l.length <= 80) ?? head.find((l) => l.length <= 80) ?? head[0];
-  const ctx: DocContext = { subject, grades: [...grades].sort(), year, semester: semester2, curriculumBasis: 'unknown', title };
+  const ctx: DocContext = { subject, grades: [...grades].sort(), year, semester, curriculumBasis: 'unknown', title, ...scope };
   const tg = gradesByTable(doc, from, to);
   const tgSet = new Set(Object.values(tg));
   if (tgSet.size > 1) { ctx.tableGrades = tg; tgSet.forEach((g) => grades.add(g)); ctx.grades = [...grades].sort(); }
+  const warnings: string[] = [];
+  if (fileYear && year && fileYear !== year) warnings.push(`파일명은 ${fileYear}학년도, 본문은 ${year}학년도예요. 본문 기준으로 점검했으니 적용 학년도를 확인해 주세요.`);
+  if (fileTerm && semester && fileTerm !== semester) warnings.push(`파일명과 학기가 달라 본문의 ${semester}학기를 적용했어요. 학기를 확인해 주세요.`);
+  if (fileGrades.length && !fileGrades.some((g) => grades.has(g))) warnings.push(`파일명과 학년이 달라 본문의 ${ctx.grades.join('·')}학년을 적용했어요. 학년을 확인해 주세요.`);
+  if (warnings.length) ctx.scopeWarnings = warnings;
   if (year && grades.size) {
     const set = new Set([...grades].map((g) => curriculumFor(year, g)));
     ctx.curriculum = set.size === 1 ? [...set][0] : 'mixed';
@@ -148,9 +192,10 @@ export function detectContext(doc: ParsedDocument, from = 0, to = doc.tables.len
   return ctx;
 }
 
-const KEY_WORDS = /^(학교명?|학기|학년|과목명?|교과명?|학급|대상|지도교사|담당교사|교사|담당|시수|단위|비고)$/;
-function headerValues(doc: ParsedDocument, from: number, to: number): { grade?: string; subject?: string; semester?: string } {
-  const out: { grade?: string; subject?: string; semester?: string } = {};
+const KEY_WORDS = /^(학교명?|학년도|학기|학년|과목명?|교과명?|학급|대상|지도교사|담당교사|교사|담당|시수|단위|비고)$/;
+type HeaderValues = { year?: number; grade?: string; subject?: string; semester?: string };
+function headerValues(doc: ParsedDocument, from: number, to: number): HeaderValues {
+  const out: HeaderValues = {};
   for (let i = from; i < to; i++) {
     const rows = doc.tables[i]?.rows ?? [];
     for (let r = 0; r + 1 < rows.length && r < 4; r++) {
@@ -158,6 +203,7 @@ function headerValues(doc: ParsedDocument, from: number, to: number): { grade?: 
       head.forEach((h, c) => {
         const v = (rows[r + 1][c] ?? '').trim();
         if (!v || v.length > 20) return;
+        if (h === '학년도' && /^20\d\d(?:\s*학년도)?$/.test(v)) out.year ??= Number(v.slice(0, 4));
         if (h === '학년' && /[123]/.test(v) && !out.grade) out.grade = v;
         if ((h === '과목' || h === '교과' || h === '과목명' || h === '교과명') && !out.subject) out.subject = v;
         if (h === '학기' && !out.semester) out.semester = v;
@@ -169,6 +215,7 @@ function headerValues(doc: ParsedDocument, from: number, to: number): { grade?: 
         const h = (h0 ?? '').replace(/\s+/g, '');
         const v = (row[c + 1] ?? '').trim();
         if (!v || v.length > 20 || c + 1 >= row.length || KEY_WORDS.test(v.replace(/\s+/g, ''))) return;
+        if (h === '학년도' && /^20\d\d(?:\s*학년도)?$/.test(v)) out.year ??= Number(v.slice(0, 4));
         if ((h === '학년' || h === '대상' || h === '대상학년') && /[123]\s*학년|^[123]$/.test(v) && !out.grade) out.grade = v;
         if ((h === '과목' || h === '교과' || h === '과목명' || h === '교과명') && !out.subject && !/^(과목|교과)/.test(v)) out.subject = v;
         if (h === '학기' && /[12]/.test(v) && !out.semester) out.semester = v;
@@ -219,7 +266,7 @@ function sectionMark(doc: ParsedDocument, i: number): { subject?: string; grades
   for (const c of cells) {
     if (c.length < 140 && PLAN_TITLE.test(c) && !/정보\s*공시/.test(c)) {
       const subject = subjectFromTitle(c);
-      if (subject) return { subject, grades: [...c.matchAll(/([123])\s*학년/g)].map((m) => Number(m[1])), title: c };
+      if (subject) return { subject, grades: schoolGrades(c), title: c };
     }
   }
   const kv = headerValues(doc, i, i + 1);

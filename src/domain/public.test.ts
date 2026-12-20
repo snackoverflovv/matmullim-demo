@@ -34,7 +34,7 @@ function publicDoc(opts: { ratio?: string; code?: string; altText?: string; crit
 
 const check = (doc: ParsedDocument) => {
   const ex = extractPublic(doc);
-  return runChecks({ plan: ex.plan, rubric: ex.rubric, planStandards: ex.planStandards, codeTexts: ex.codeTexts, pairs: suggestPublicPairs(ex.plan, ex.rubric), links: [], format: 'public' });
+  return runChecks({ plan: ex.plan, rubric: ex.rubric, planStandards: ex.planStandards, codeTexts: ex.codeTexts, pairs: suggestPublicPairs(ex.plan, ex.rubric), links: [], format: 'public', context: ex.context });
 };
 
 describe('공시 양식 읽기', () => {
@@ -86,8 +86,15 @@ describe('공시 양식 점검', () => {
   });
 
   it('같은 코드를 다른 문장으로도 적으면 J5', () => {
+    const cards = check(publicDoc({ altText: '주어진 문제에 필요한 해결 절차를 친구와 함께 설명한다.' })).cards;
+    expect(cards.find((c) => c.key === 'J5:[9정03-04]')?.severity).toBe('gray');
+  });
+
+  it('다른 코드의 2015 개정 원문을 붙인 경우에는 출처까지 구분한다', () => {
     const cards = check(publicDoc({ altText: '사용할 프로그래밍 언어의 개발 환경 및 특성을 이해한다.' })).cards;
-    expect(cards.some((c) => c.key === 'J5:[9정03-04]')).toBe(true);
+    const card = cards.find((c) => c.key === 'J5-swap:[9정03-04]');
+    expect(card?.severity).toBe('red');
+    expect(card?.title).toContain('2015 개정 [9정04-01]');
   });
 
   it('채점기준을 수행률(%)로 쓰면 J7, 문제 지문의 %나 프로그램 속 감점은 잡지 않는다', () => {

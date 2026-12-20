@@ -2,7 +2,9 @@
 import { normalizeName } from './extract';
 import { classifyCode, curriculumFor, curriculumLabel, dbSource, lookupStandard, standardsFor, typoOf, type CodeContext, type Curriculum } from './standards';
 import type { DocContext } from './context';
-import { GG_AUDIT, GG_GUIDE_2026, packFor } from './rulepacks';
+import { GG_AUDIT, GG_GUIDE_2026, packForContext } from './rulepacks';
+import { checkExamEssay } from './exam-essay';
+import { checkPerformance, aiGuidance } from './performance';
 import { LONG_WEEKS, parseWhen } from './schedule';
 import type {
   Assessment,
@@ -113,7 +115,7 @@ export function buildAlignment(input: CheckInput): AlignmentRow[] {
 
 const sum = (xs: (number | undefined)[]) => xs.reduce<number>((a, b) => a + (b ?? 0), 0);
 const fmt = (n: number | undefined, unit: string) => (n === undefined ? '—' : `${n}${unit}`);
-const isWritten = (a: Assessment) => /지필/.test(a.method ?? '');
+const isWritten = (a: Assessment) => /지필|정기\s*시험/.test(a.method ?? '');
 
 function j12(input: CheckInput, cards: Card[], passed: PassedCheck[]) {
   const { plan, rubric, pairs } = input;
@@ -390,7 +392,18 @@ function j4(input: CheckInput, cards: Card[], passed: PassedCheck[]) {
     // 학년별로 적용 교육과정이 다를 수 있어 칸마다 판정한다
     const per = allLocs.map((l) => ({ l, ...curAt(ctx, l) }));
     const bad = per.filter((p) => classifyCode(code, { subject: ctx.subject, curriculum: p.cur }) !== 'valid');
-    if (!bad.length && allLocs.length) { valid++; continue; }
+    if (!bad.length && allLocs.length) {
+      // 표의 학년을 확정할 수 없으면 양쪽 DB 중 한 곳에 있다는 것만으로 해당 학년의 코드라고 할 수 없다.
+      if (cur && !lookupStandard(code, cur)) {
+        cards.push({
+          key: 'J4-check:' + code, rule: 'J4', severity: 'gray', strength: '사실',
+          title: code + '의 적용 학년을 확인해 주세요', locations: allLocs, quote: code,
+          basis: { source: dbSource(cur, ctx.subject), text: '문서에 표시된 학년의 교육과정에서 이 코드를 찾지 못했어요.' },
+          actions: ['memo'], fix: '이 표의 학년과 적용 교육과정을 먼저 확인해 주세요.',
+        });
+      } else valid++;
+      continue;
+    }
     const locs = bad.length ? bad.map((b) => b.l) : allLocs;
     const st = classifyCode(code, { subject: ctx.subject, curriculum: bad[0]?.cur ?? cc.curriculum });
     if (st === 'valid') { valid++; continue; }
@@ -475,7 +488,7 @@ function j4(input: CheckInput, cards: Card[], passed: PassedCheck[]) {
       fix: '의도한 코드라면 메모하고 넘기세요.',
     });
   }
-  if (valid && !cards.some((c) => c.rule === 'J4' && c.severity === 'red'))
+  if (valid && !cards.some((c) => c.rule === 'J4') && !input.malformed?.length)
     passed.push({ rule: 'J4', label: '성취기준 코드 실재', detail: `코드 ${valid}개 모두 ${cur ? curriculumLabel(cur) + ' ' : ''}${ctx.subject ?? ''} DB에 있음` });
 }
 
@@ -614,8 +627,13 @@ function sameEnding(from: string, to: string): string {
  * J5 성취기준 문구.
  * (1) 적용 교육과정이 확실한데 문장이 다른 교육과정(예: 2015 개정) 고시 문장과 같으면 빨강 — 이전 교육과정 문구가 남은 것.
  * (2) 한 문서 안에서 같은 코드를 고시 원문과 다른 문장으로도 적었으면 회색.
- * 모든 곳이 원문과 다르면(재구성한 성취기준일 수 있음) 띄우지 않는다.
+ * 재구성·학년 불명 등 원문 일치를 입증할 수 없는 경우에는 교사에게 확인을 요청한다.
  */
+function sameWording(a: string, b: string) {
+  const clean = (s: string) => s.normalize('NFC').replace(/\s+/g, '').replace(/[⋅ㆍ‧∙・･]/g, '·').replace(/[.。]$/, '');
+  return !!clean(a) && clean(a) === clean(b);
+}
+
 function j5(input: CheckInput, cards: Card[], passed: PassedCheck[]) {
   const ctx = ctxOf(input);
   const by = new Map<string, { text: string; ref: CellRef; cur?: Curriculum; grade?: number }[]>();
@@ -626,7 +644,6 @@ function j5(input: CheckInput, cards: Card[], passed: PassedCheck[]) {
   }
   let checked = 0;
   for (const [code, items] of by) {
-    checked++;
     // (1) 학년도·학년으로 적용 교육과정을 아는 칸에서, 문장이 다른 교육과정 원문과 같은 경우
     const old = items.filter((it) => {
       if (!it.grade || !it.cur) return false;
@@ -661,7 +678,29 @@ function j5(input: CheckInput, cards: Card[], passed: PassedCheck[]) {
     const sims = items.map((it) => ({ ...it, sim: similarity(it.text, official), prefix: it.text.replace(/\s/g, '').startsWith(official.replace(/\s/g, '').slice(0, 25)) }));
     const match = sims.filter((x) => x.sim >= 0.92);
     const differ = sims.filter((x) => x.sim < 0.85 && !x.prefix && (!x.cur || x.cur === pick.curriculum));
-    if (!match.length || !differ.length) continue;
+    if (!match.length || !differ.length || ctx.curriculum === 'mixed' || !cur) {
+      const uncertain = items.filter((it) => {
+        const curr = it.cur ?? applied(ctx);
+        const original = curr && lookupStandard(code, curr);
+        return !original || !sameWording(it.text, original.text);
+      });
+      if (!uncertain.length) { checked++; continue; }
+      const example = uncertain[0];
+      const refCur = example.cur ?? applied(ctx);
+      const reference = refCur && lookupStandard(code, refCur);
+      const elsewhere = lookupStandard(code, refCur === '2022' ? '2015' : '2022');
+      const sameOther = reference && elsewhere && sameWording(example.text, elsewhere.text);
+      cards.push({
+        key: 'J5-check:' + code, rule: 'J5', severity: 'gray', strength: '사실',
+        title: code + (sameOther ? ' 문장이 다른 교육과정의 원문과 같아요. 적용 학년을 확인해 주세요' : '의 성취기준 문장을 확인해 주세요'),
+        locations: uncertain.map((it) => it.ref),
+        quote: '문서: ' + example.text + (reference ? '\n' + curriculumLabel(reference.curriculum) + ' 원문: ' + reference.text : ''),
+        basis: { source: reference ? dbSource(reference.curriculum, reference.subject) : '중학교 2015·2022 개정 교육과정 성취기준',
+          text: reference ? '문장이 고시 원문과 달라요. 수업에 맞게 재구성한 문장일 수 있어요.' : '이 칸에 적용할 교육과정을 확정할 수 없어요.' },
+        actions: ['memo'], fix: '학년도와 학년을 확인한 뒤 원문과 비교하세요. 의도한 재구성이면 그 이유를 메모해 주세요.',
+      });
+      continue;
+    }
     const variants = [...new Map(differ.map((d) => [d.text.replace(/\s/g, ''), d])).values()];
     // 다르게 적은 문장이 사실은 다른 성취기준(다른 코드, 또는 다른 교육과정)의 원문과 같은지
     // 그 칸의 학년(적용 교육과정)을 알 때만 판정한다. 같은 코드의 다른 교육과정 문장은 위 (1)에서 다룬다.
@@ -711,44 +750,58 @@ function j5(input: CheckInput, cards: Card[], passed: PassedCheck[]) {
 }
 
 /** J13 반영비율 하한 (규칙팩: 수행평가·논술형) */
-function j13(input: CheckInput, cards: Card[], passed: PassedCheck[]) {
+function validWeights(group: Assessment[]) {
+  return group.length > 0 && group.every((a) => !a.incomplete && a.weightPercent !== undefined && a.weightPercent >= 0 && a.weightPercent <= 100)
+    && Math.abs(sum(group.map((a) => a.weightPercent)) - 100) <= 1e-9;
+}
+
+function j13(input: CheckInput, cards: Card[], passed: PassedCheck[], pending: string[]) {
   const ctx = ctxOf(input);
-  const pack = packFor(ctx.year);
+  const pack = packForContext(ctx);
   if (!pack || input.format !== 'public') return;
-  let checked = 0;
-  // 논술형
+  let essays = 0, performances = 0;
+  const start = pending.length;
+  // 표에 별도로 명시된 학기 논술형 비율은 독립적으로 대조한다.
   for (const e of input.essay ?? []) {
     // 표의 성취기준 코드로 본 교과가 문서 교과와 다르면 그 교과 기준으로 (체육·예술 20%)
     const subj = e.subject ?? ctx.subject ?? '';
     const arts = pack.essayMin.artsSubjects.includes(subj) || (!e.subject && pack.essayMin.artsSubjects.includes(ctx.subject ?? ''));
     const min = arts ? pack.essayMin.arts : pack.essayMin.value;
-    checked++;
-    if (e.total + 1e-9 >= min) continue;
+    if (e.total > 100 || e.total < 0 || !Number.isFinite(e.total)) {
+      pending.push('논술형 반영비율의 단위와 합계를 확인하세요.');
+      continue;
+    }
+    if (e.total + 1e-9 >= min) { essays++; continue; }
+    const uncertain = !!input.examEssay?.oral || (!subj && e.total >= pack.essayMin.arts);
     cards.push({
       key: `J13-essay:${e.table}`,
       rule: 'J13',
-      severity: 'orange',
+      severity: uncertain ? 'gray' : 'orange',
       strength: '의무',
-      title: `논술형 평가 반영비율이 ${e.total}%예요 (${min}% 이상이어야 해요)`,
+      title: uncertain ? '논술형 평가 ' + e.total + '%의 적용 기준을 확인해 주세요' : `논술형 평가 반영비율이 ${e.total}%예요 (${min}% 이상이어야 해요)`,
       locations: [e.ref],
       quote: e.raw,
-      basis: { source: pack.source, page: pack.essayMin.page, text: pack.essayMin.text, url: pack.url, quoted: true },
+      basis: { source: pack.source, page: pack.essayMin.page, text: arts ? '체육·음악·미술의 논술형 평가 반영비율은 학기 성적의 20% 이상입니다.' : pack.essayMin.text, url: pack.url, quoted: !arts },
       actions: ['fix', 'memo'],
       note: SCHOOL_RULE_NOTE,
-      fix: `논술형 평가 반영비율을 ${min}% 이상으로 맞추세요.`,
+      fix: uncertain ? (input.examEssay?.oral ? '교과협의회와 학업성적관리위원회 심의를 거친 구술평가 대체인지 확인하세요.' : '교과에 따라 30% 또는 체육·음악·미술 20% 기준을 확인하세요.') : `논술형 평가 반영비율을 ${min}% 이상으로 맞추세요.`,
     });
   }
   // 수행평가 (요약표마다, 정기시험이 있는 표만)
   const byTable = new Map<number, Assessment[]>();
   for (const a of input.plan) byTable.set(a.source.table, [...(byTable.get(a.source.table) ?? []), a]);
   for (const [t, as] of byTable) {
-    if (as.some((a) => a.incomplete) || as.some((a) => a.weightPercent === undefined)) continue;
-    const written = as.filter((a) => /지필|정기/.test(a.method ?? ''));
-    if (!written.length) continue;
-    checked++;
-    const perf = sum(as.filter((a) => !written.includes(a)).map((a) => a.weightPercent));
-    const all = sum(as.map((a) => a.weightPercent));
-    if (Math.abs(all - 100) > 0.6 || perf + 1e-9 >= pack.perfMin.value) continue;
+    if (!input.essay?.some((e) => e.table === t)) pending.push('학기 논술형 반영비율을 읽지 못했어요. 요약표를 확인하세요.');
+    if (!validWeights(as)) {
+      pending.push('반영비율 합계를 확인한 뒤 수행평가 비율을 다시 점검하세요.');
+      continue;
+    }
+    if (as.some((a) => !isWritten(a) && !/수행/.test(a.method ?? ''))) {
+      pending.push('수행평가와 정기시험의 구분을 확인하세요.');
+      continue;
+    }
+    const perf = sum(as.filter((a) => !isWritten(a)).map((a) => a.weightPercent));
+    if (perf + 1e-9 >= pack.perfMin.value) { performances++; continue; }
     cards.push({
       key: `J13-perf:${t}`,
       rule: 'J13',
@@ -762,13 +815,14 @@ function j13(input: CheckInput, cards: Card[], passed: PassedCheck[]) {
       fix: `수행평가 반영비율을 ${pack.perfMin.value}% 이상으로 맞추세요.`,
     });
   }
-  if (checked && !cards.some((c) => c.rule === 'J13')) passed.push({ rule: 'J13', label: '반영비율 하한', detail: `${pack.name} 지침의 수행평가·논술형 하한 충족` });
+  if (essays && performances && pending.length === start && !cards.some((c) => c.rule === 'J13'))
+    passed.push({ rule: 'J13', label: '반영비율 하한', detail: pack.name + ' 지침의 수행평가·논술형 하한 충족' });
 }
 
 /** J14 결시자 처리기준이 계획에 있는지 (규칙팩) */
 function j14(input: CheckInput, cards: Card[], passed: PassedCheck[]) {
   const ctx = ctxOf(input);
-  const pack = packFor(ctx.year);
+  const pack = packForContext(ctx);
   if (!pack || input.format !== 'public' || !input.absence || !input.plan.length) return;
   if (input.absence.found) {
     passed.push({ rule: 'J14', label: '결시자 처리기준', detail: '계획서에 결시·미응시 처리 내용이 있음' });
@@ -827,13 +881,14 @@ function j15(input: CheckInput, cards: Card[], passed: PassedCheck[]) {
       actions: ['memo', 'fix'],
       fix: '과정 전체를 보는 평가라면 메모하고 넘기세요. 결과물을 내는 주가 정해져 있다면 그 주를 적으세요.',
     });
-  if (!vague.length && !loose.length) passed.push({ rule: 'J15', label: '평가 시기', detail: `수행평가 ${perf.length}개 모두 주 단위로 적음` });
+  if (!vague.length && !loose.length && perf.every((a) => !['month','blank','other','always','long'].includes(parseWhen(a.when!).kind)))
+    passed.push({ rule: 'J15', label: '평가 시기', detail: `수행평가 ${perf.length}개 모두 주 단위로 적음` });
 }
 
 /** J16 AI 도구를 쓰는 수행평가: 이해하기 32쪽 'AI 활용 기본 원칙' 세 가지를 계획서에 넣었는지 (지침 12쪽 Ⅲ.3.라 5)) */
 function j16(input: CheckInput, cards: Card[], passed: PassedCheck[]) {
   const ctx = ctxOf(input);
-  const pack = packFor(ctx.year);
+  const pack = packForContext(ctx);
   const ai = input.ai;
   if (!pack || input.format !== 'public' || !ai?.uses.length) return;
   const P = GG_GUIDE_2026.aiPrinciples.items;
@@ -843,7 +898,7 @@ function j16(input: CheckInput, cards: Card[], passed: PassedCheck[]) {
     !ai.principles.forbid && { short: '금지 행위 설정·사전 안내', text: P[2] },
   ].filter((x): x is { short: string; text: string } => !!x);
   if (!missing.length) {
-    passed.push({ rule: 'J16', label: 'AI 활용 수행평가', detail: 'AI 활용 기본 원칙 세 가지가 계획서에 있음' });
+    passed.push({ rule: 'J16', label: 'AI 활용 수행평가', detail: 'AI 활용 기본 원칙 세 가지를 찾았어요. ' + aiGuidance(ai, true) });
     return;
   }
   cards.push({
@@ -857,7 +912,7 @@ function j16(input: CheckInput, cards: Card[], passed: PassedCheck[]) {
     basis: { source: GG_GUIDE_2026.source, page: GG_GUIDE_2026.aiPrinciples.page, text: GG_GUIDE_2026.aiPrinciples.text, url: GG_GUIDE_2026.url, quoted: true },
     actions: ['memo'],
     note: `시행지침 ${pack.ai.page}: “${pack.ai.text}”`,
-    fix: '평가 유의사항(수행평가)에 AI 활용 기본 원칙을 넣으세요. 운영할 때는 사용 기록 표기와 채점 제외 기준도 학생에게 안내하세요(이해하기 32쪽·52쪽).',
+    fix: aiGuidance(ai),
     insert: { place: '평가 유의사항 (수행평가)', example: missing.map((m) => `∙ ${m.text}`).join('\n') },
   });
 }
@@ -865,7 +920,7 @@ function j16(input: CheckInput, cards: Card[], passed: PassedCheck[]) {
 /** J17 평가 계획에 넣을 내용 (지침 6~7쪽 Ⅲ.3.나 2)). 파일 전체에서 낱말을 찾지 못한 항목만 회색으로 */
 function j17(input: CheckInput, cards: Card[], passed: PassedCheck[]) {
   const ctx = ctxOf(input);
-  const pack = packFor(ctx.year);
+  const pack = packForContext(ctx);
   if (!pack || input.format !== 'public' || !input.required || !input.plan.length) return;
   // 수행평가 세부기준(채점기준) 표를 읽었으면 그 항목은 있는 것으로 본다
   const miss = input.required.filter((r) => !r.found && !(r.key === 'detail' && input.rubric.length));
@@ -893,21 +948,25 @@ function j17(input: CheckInput, cards: Card[], passed: PassedCheck[]) {
 }
 
 /** J18 정기시험 횟수(학기당 2회 이내)와 1회만 볼 때 반영비율(50% 이하) (지침 4쪽, 7쪽) */
-function j18(input: CheckInput, cards: Card[], passed: PassedCheck[]) {
+function j18(input: CheckInput, cards: Card[], passed: PassedCheck[], pending: string[]) {
   const ctx = ctxOf(input);
-  const pack = packFor(ctx.year);
+  const pack = packForContext(ctx);
   if (!pack || input.format !== 'public') return;
   const byTable = new Map<number, Assessment[]>();
   for (const a of input.plan) byTable.set(a.source.table, [...(byTable.get(a.source.table) ?? []), a]);
+  const start = pending.length;
   let checked = 0;
   for (const [t, as] of byTable) {
-    if (as.some((a) => a.incomplete)) continue;
     const exams = as.filter(isWritten);
     if (!exams.length) continue;
     // 회차: '1차(선택형)'·'1차(논술형)'은 한 번의 시험이다
     const round = (a: Assessment) => a.name.match(/([1-5])\s*(?:차|회)/)?.[1] ?? (/중간/.test(a.name) ? '1' : /기말/.test(a.name) ? '2' : undefined);
     const rounds = new Set(exams.map(round));
-    if (rounds.has(undefined)) continue;
+    if (rounds.has(undefined) || as.some((a) => a.incomplete)) { pending.push('정기시험 횟수와 반영비율을 확인하세요.'); continue; }
+    if (rounds.size === 1 && !validWeights(as)) {
+      pending.push('합계가 100%인지 확인한 뒤 정기시험 1회 비율을 다시 점검하세요.');
+      continue;
+    }
     checked++;
     if (rounds.size > pack.examMax.value)
       cards.push({
@@ -923,8 +982,7 @@ function j18(input: CheckInput, cards: Card[], passed: PassedCheck[]) {
         fix: `정기시험을 학기당 ${pack.examMax.value}회 이내로 줄이세요.`,
       });
     // 반영비율이 학기 성적 기준으로 적힌 표(합계 100%)에서만: 정기시험 안의 문항 비율(80점(80%))로 적은 표는 빼고
-    const total = sum(as.map((a) => a.weightPercent));
-    if (rounds.size === 1 && as.every((a) => a.weightPercent !== undefined) && Math.abs(total - 100) < 0.6) {
+    if (rounds.size === 1) {
       const w = sum(exams.map((a) => a.weightPercent));
       if (w > pack.examOne.value + 1e-9)
         cards.push({
@@ -941,7 +999,8 @@ function j18(input: CheckInput, cards: Card[], passed: PassedCheck[]) {
         });
     }
   }
-  if (checked && !cards.some((c) => c.rule === 'J18')) passed.push({ rule: 'J18', label: '정기시험 횟수·비율', detail: `학기당 ${pack.examMax.value}회 이내, 1회면 ${pack.examOne.value}% 이하` });
+  if (checked && pending.length === start && !cards.some((c) => c.rule === 'J18'))
+    passed.push({ rule: 'J18', label: '정기시험 횟수·비율', detail: '점검한 표 ' + checked + '개에서 횟수와 해당 비율 기준 충족' });
 }
 
 /** 괄호 한쪽이 빠진 성취기준 코드: 다른 프로그램(정보공시·나이스 등)에서 코드로 읽히지 않는다 */
@@ -988,27 +1047,42 @@ function s5(input: CheckInput, cards: Card[]) {
 }
 
 const ORDER: Record<Severity, number> = { red: 0, orange: 1, gray: 2, yellow: 3 };
-const RULE_ORDER = ['J12', 'J13', 'J18', 'J4', 'J5', 'J7', 'J16', 'J15', 'J14', 'J17', 'J6', 'S5'];
+const RULE_ORDER = ['J12', 'J13', 'J18', 'J19', 'J4', 'J5', 'J7', 'J20', 'J16', 'J15', 'J14', 'J17', 'J6', 'S5'];
 
 export function runChecks(input: CheckInput): CheckResult {
   const cards: Card[] = [];
   const passed: PassedCheck[] = [];
-  computeReliable(input);
+  const pending: string[] = [];
+  const ctx = ctxOf(input);
+  const middle = !ctx.schoolLevel || ctx.schoolLevel === '중학교';
   j12(input, cards, passed);
-  j13(input, cards, passed);
-  j4(input, cards, passed);
-  j4fmt(input, cards);
-  j5(input, cards, passed);
-  j7(input, cards, passed);
-  j14(input, cards, passed);
-  j15(input, cards, passed);
-  j16(input, cards, passed);
-  j17(input, cards, passed);
-  j18(input, cards, passed);
-  j6(input, cards, passed);
-  s5(input, cards);
+  if (middle) {
+    computeReliable(input);
+    j4(input, cards, passed);
+    j4fmt(input, cards);
+    j5(input, cards, passed);
+    j6(input, cards, passed);
+    s5(input, cards);
+  }
+  // 공시 문서에는 학년도·지역·학교급이 맞는 지침만 적용한다.
+  if (packForContext(ctx)) {
+    if (!ctx.freeSemester && !input.examEssay?.freeSemester) {
+      j13(input, cards, passed, pending);
+      j18(input, cards, passed, pending);
+      checkExamEssay(input, cards, passed, pending);
+    }
+    j7(input, cards, passed);
+    j14(input, cards, passed);
+    j15(input, cards, passed);
+    j16(input, cards, passed);
+    j17(input, cards, passed);
+    checkPerformance(input, cards, passed);
+  } else if (!input.context && input.format !== 'public') {
+    // 1차 시연용으로 만든 고정된 계획서·채점표 쌍
+    j7(input, cards, passed);
+  }
   cards.sort((a, b) => ORDER[a.severity] - ORDER[b.severity] || RULE_ORDER.indexOf(a.rule) - RULE_ORDER.indexOf(b.rule));
-  return { cards, passed };
+  return pending.length ? { cards, passed, pending: [...new Set(pending)] } : { cards, passed };
 }
 
 export type Diff = { resolved: Card[]; remaining: Card[]; added: Card[] };

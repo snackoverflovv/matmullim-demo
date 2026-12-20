@@ -1,6 +1,7 @@
 // 앱이 다루는 단위: 올린 파일(Source) → 교과 구간마다 점검(Review). 바로 고치기와 직접 고치기는 Review의 문서 사본을 바꾸고 다시 점검한다.
 import { splitSections, type SubjectSection } from './context';
 import { extractPublic, suggestPublicPairs } from './extract-public';
+import { readExamEssay } from './exam-essay';
 import { countBySeverity, runChecks } from './rules';
 import type { Card, CellRef, CheckInput, CheckResult, Extraction, ParsedDocument, Severity } from './types';
 
@@ -45,6 +46,8 @@ export function analyze(doc: ParsedDocument, section: SubjectSection): { ex: Ext
     malformed: ex.malformed,
     required: ex.required,
     ai: ex.ai,
+    performance: ex.performance,
+    examEssay: readExamEssay(doc, section, ex.plan),
     cells: (r) => doc.tables[r.table]?.rows[r.row]?.[r.col] ?? '',
   };
   return { ex, input, result: runChecks(input) };

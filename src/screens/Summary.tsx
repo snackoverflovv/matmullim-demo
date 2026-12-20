@@ -15,7 +15,7 @@ export default function Summary({ reviews, onDownload }: { reviews: Review[]; on
         <div>
           <h2 className="text-key font-extrabold text-ink">점검 항목별 현황</h2>
           <p className="mt-0.5 text-help text-ink-3">
-            파일 {files}개 · 교과 {reviews.length}개 (평가표 읽음 {read}개) · 번호는 경기도교육청 「평가 계획 수립 및 운영 자체점검표」 항목
+            파일 {files}개 · 교과 {reviews.length}개 (평가표 읽음 {read}개) · 번호는 경기 자체점검표 기준이에요. 분모는 적용 대상 교과 수이며, 지적 0건이 모든 항목의 통과를 뜻하지는 않아요.
           </p>
         </div>
         <Button onClick={() => onDownload('맞물림_점검결과.csv', cardsCsv(reviews))}>{Icon.download('h-4 w-4')} 지적 전체 내려받기 (CSV)</Button>
@@ -43,7 +43,7 @@ export default function Summary({ reviews, onDownload }: { reviews: Review[]; on
                     <div className={`h-2.5 rounded-full ${r.bySev.red ? 'bg-sev-red' : r.bySev.orange ? 'bg-sev-orange' : 'bg-sev-gray'}`} style={{ width: `${(r.flagged / max) * 100}%` }} />
                   </div>
                   <span className="w-[72px] text-right text-help font-bold tabular-nums text-ink">
-                    {r.flagged} / {r.sections}
+                    {r.sections ? r.flagged + ' / ' + r.sections : '점검 제외'}
                   </span>
                 </div>
               </td>

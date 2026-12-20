@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { coverageText, reviewCoverage } from '../domain/coverage';
-import { packFor, RULE_PACKS } from '../domain/rulepacks';
+import { packForContext } from '../domain/rulepacks';
 import { calendarColumns, calendarsFor, SPREAD_BASIS, type SchoolCalendar } from '../domain/school';
 import { busyWeeks, weekLabel } from '../domain/schedule';
 import { curriculumLabel, DB_SOURCES, STANDARD_COUNT } from '../domain/standards';
@@ -18,6 +18,18 @@ const fmtDay = (d: Date) => `${d.getFullYear()}. ${d.getMonth() + 1}. ${d.getDat
 const STD_TOTAL = STANDARD_COUNT['2015'] + STANDARD_COUNT['2022'];
 const STD_LABEL = `2015·2022 개정 교육과정 성취기준 (교육부 고시 제2015-74호·제2022-33호) ${STD_TOTAL.toLocaleString()}개`;
 const DATA_CREDIT = `성취기준 데이터: ${[DB_SOURCES['2015'], DB_SOURCES['2022']].map((x) => x.split(' via')[0].replace(/\s*\(MIT\)/, '')).join(', ')} (MIT)`;
+
+const appliedBasis = (r: Review) => {
+  const c = r.ex.context;
+  if (c?.schoolLevel && c.schoolLevel !== '중학교') return ['문서 내 수치 대조', '중학교 기준 제외'];
+  const pack = packForContext(c);
+  const local = (rule: string) => !['J4', 'J5', 'J6', 'J12', 'J12-weight', 'S5'].includes(rule);
+  const used = r.result.cards.some((x) => local(x.rule)) || r.result.passed.some((x) => local(x.rule));
+  const items = r.result.cards.some((x) => ['J4','J5'].includes(x.rule)) || r.result.passed.some((x) => ['J4','J5'].includes(x.rule)) ? [STD_LABEL] : [];
+  if (r.ex.plan.length) items.push('문서 내 수치 대조');
+  items.push(pack && used ? pack.source + (c?.region ? '' : ' (지역 미표기)') : '지역 지침 미적용');
+  return items;
+};
 
 const score = (r: Review) => {
   const n = counts(r);
@@ -93,7 +105,7 @@ function CoverPage({ reviews, now }: { reviews: Review[]; now: Date }) {
     },
     { red: 0, orange: 0, gray: 0 },
   );
-  const packs = [...new Set(reviews.map((r) => packFor(r.ex.context?.year)?.source).filter(Boolean))];
+  const criteria = [...new Set(reviews.flatMap(appliedBasis))];
   const th = 'border border-[#c5ced8] px-2 py-1.5 text-left font-bold';
   const td = 'border border-[#c5ced8] px-2 py-1.5';
   return (
@@ -107,7 +119,7 @@ function CoverPage({ reviews, now }: { reviews: Review[]; now: Date }) {
           <Row k="점검일" v={fmt(now)} />
           <Row k="대상" v={`파일 ${files.length}개 · 교과 ${reviews.length}개`} />
           <Row k="결과" v={`확인된 오류 ${tot.red}건 · 지침과 다름 ${tot.orange}건 · 확인 필요 ${tot.gray}건`} />
-          <Row k="점검 기준" v={[STD_LABEL, ...(packs.length ? packs : RULE_PACKS.map((p) => p.source))].join(' · ')} />
+          <Row k="점검 기준" v={criteria.join(' · ')} />
         </tbody>
       </table>
 
@@ -241,7 +253,7 @@ function CalendarPage({ sc, min }: { sc: SchoolCalendar; min: number }) {
         {busy.map((w) => `${weekLabel(w.week)}(${w.perf}개 교과)`).join(', ')}
       </p>
       <div className="mt-3 border-l-4 border-brand-navy bg-brand-blue-50 px-3 py-2 text-[12px]">
-        <b>근거</b> · {SPREAD_BASIS.source} {SPREAD_BASIS.quotes[0].page} “{SPREAD_BASIS.quotes[0].text}” 몇 개부터 많은지 정한 수치는 지침에 없어요.
+        {sc.localGuide ? <><b>근거</b> · {SPREAD_BASIS.source} {SPREAD_BASIS.quotes[0].page} “{SPREAD_BASIS.quotes[0].text}” 몇 개부터 많은지 정한 수치는 지침에 없어요.</> : '일정 비교용 달력입니다. 지역 지침을 적용하지 않았어요.'}
       </div>
     </Page>
   );
@@ -252,7 +264,7 @@ function ReportPage({ r, now, breakBefore }: { r: Review; now: Date; breakBefore
   const coverage = reviewCoverage(r);
   const cards = [...r.result.cards].sort((a, b) => ORDER.indexOf(a.severity) - ORDER.indexOf(b.severity));
   const c = r.ex.context;
-  const pack = packFor(c?.year);
+  const outside = c?.schoolLevel && c.schoolLevel !== '중학교';
   return (
     <Page breakBefore={breakBefore}>
       <header className="flex items-start justify-between border-b-2 border-brand-navy pb-3 narrow:flex-col narrow:gap-1.5">
@@ -273,9 +285,9 @@ function ReportPage({ r, now, breakBefore }: { r: Review; now: Date; breakBefore
           <Row k="교과 · 학년" v={`${c?.subject ?? '—'} · ${c?.grades.length ? `${c.grades.join('·')}학년` : '—'}${c?.year ? ` · ${c.year}학년도` : ''}${c?.semester ? ` ${c.semester}학기` : ''}`} />
           <Row
             k="적용 교육과정"
-            v={c?.curriculum === 'mixed' ? '학년별 2015·2022 개정 혼재' : c?.curriculum ? `${curriculumLabel(c.curriculum)} (${c.curriculumBasis === 'year-grade' ? '학년도·학년으로 판단' : '문서의 성취기준 문장으로 판단'})` : '—'}
+            v={outside ? '중학교 교육과정 미적용' : c?.curriculum === 'mixed' ? '학년별 2015·2022 개정 혼재' : c?.curriculum ? `${curriculumLabel(c.curriculum)} (${c.curriculumBasis === 'year-grade' ? '학년도·학년으로 판단' : '문서의 성취기준 문장으로 판단'})` : '—'}
           />
-          <Row k="점검 기준" v={`${STD_LABEL}${pack ? ` · ${pack.source}` : ''}`} />
+          <Row k="점검 기준" v={appliedBasis(r).join(' · ')} />
         </tbody>
       </table>
       {coverage !== 'full' && (

@@ -58,6 +58,20 @@ describe('전체 현황과 인쇄용 보고서', () => {
     expect([...report.matchAll(/(\d+월 \d주)\(\d+개 교과\)/g)].map((m) => m[1])).toEqual(weeks);
   });
 
+  it('2027학년도에는 전 과목 달력과 보고서에 경기 2026 지침을 적용하지 않는다', async () => {
+    const name = '전과목_2학년_2학기.hwpx';
+    const bytes = new Uint8Array(readFileSync('public/samples/v2/' + name)).buffer;
+    const original = await parseHwpx(bytes, name, 'plan');
+    const doc = JSON.parse(JSON.stringify(original).replaceAll('2026학년도', '2027학년도'));
+    const next = reviewsFor({ id: 'next', name, kind: 'hwpx', bytes, doc });
+    expect(next).toHaveLength(12);
+    expect(next.every(r => r.ex.context?.year === 2027)).toBe(true);
+    const { overview, report } = renderScreens(next, 5, 'calendar');
+    expect(overview).toContain('지역 지침을 적용하지 않았어요');
+    expect(report).toContain('지역 지침 미적용');
+    expect(overview + report).not.toContain('경기도교육청 「2026학년도');
+  });
+
   it('빈 PDF를 점검 제한으로 표시하고 통과 문구를 생략한다', () => {
     const name = '스캔본.pdf';
     const doc = pdfPagesToDoc([''], name, 'plan');

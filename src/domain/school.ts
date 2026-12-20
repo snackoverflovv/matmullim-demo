@@ -1,11 +1,11 @@
 // 학교 단위로 묶어 보기: 한 파일(전 교과 합본)이나 여러 파일의 같은 학년·학기 계획을 한 달력에,
 // 여러 학교 파일(교육청)은 점검 항목별로 센다.
 import { buildCalendar, parseWhen, weekIndex, type Calendar, type CalendarItem, type Week } from './schedule';
-import { GG_2026_MIDDLE, GG_GUIDE_2026 } from './rulepacks';
+import { GG_2026_MIDDLE, GG_GUIDE_2026, packForContext } from './rulepacks';
 import type { RuleId, Severity } from './types';
 import type { Review } from './workspace';
 
-export type SchoolCalendar = { id: string; title: string; fileName: string; grade?: number; semester?: number; subjects: string[]; items: CalendarItem[]; cal: Calendar };
+export type SchoolCalendar = { localGuide: boolean; id: string; title: string; fileName: string; grade?: number; semester?: number; subjects: string[]; items: CalendarItem[]; cal: Calendar };
 
 const gradeOf = (r: Review) => (r.ex.context?.grades.length === 1 ? r.ex.context.grades[0] : r.section.grades.length === 1 ? r.section.grades[0] : undefined);
 
@@ -28,12 +28,12 @@ export function calendarsFor(reviews: Review[]): SchoolCalendar[] {
     const items = rs.flatMap(itemsOf);
     const subjects = [...new Set(items.map((i) => i.subject))];
     if (subjects.length < 2) return;
-    out.push({ id, title, fileName, grade, semester, subjects, items, cal: buildCalendar(items) });
+    out.push({ id, title, fileName, grade, semester, subjects, items, cal: buildCalendar(items), localGuide: rs.every((r) => !!packForContext(r.ex.context)) });
   };
   for (const [fid, rs] of byFile) {
     const groups = new Map<string, Review[]>();
     for (const r of rs) {
-      const k = `${gradeOf(r) ?? '?'}|${r.ex.context?.semester ?? '?'}`;
+      const k = `${gradeOf(r) ?? '?'}|${r.ex.context?.semester ?? '?'}|${r.ex.context?.year ?? '?'}|${r.ex.context?.region ?? '경기'}|${r.ex.context?.schoolLevel ?? '중학교'}`;
       groups.set(k, [...(groups.get(k) ?? []), r]);
     }
     for (const [k, g] of groups) {
@@ -48,7 +48,7 @@ export function calendarsFor(reviews: Review[]): SchoolCalendar[] {
   if (singles.length >= 2 && byFile.size <= 20) {
     const groups = new Map<string, Review[]>();
     for (const r of singles) {
-      const k = `${gradeOf(r) ?? '?'}|${r.ex.context?.semester ?? '?'}`;
+      const k = `${gradeOf(r) ?? '?'}|${r.ex.context?.semester ?? '?'}|${r.ex.context?.year ?? '?'}|${r.ex.context?.region ?? '경기'}|${r.ex.context?.schoolLevel ?? '중학교'}`;
       groups.set(k, [...(groups.get(k) ?? []), r]);
     }
     for (const [k, g] of groups) {
@@ -98,9 +98,11 @@ export type ItemRow = { id: string; label: string; checklist?: string; rules: (R
 export const CHECK_ITEMS: { id: string; label: string; checklist?: string; rules: RuleId[] }[] = [
   { id: 'code', label: '성취기준 코드·문장이 고시와 맞는가', checklist: '4', rules: ['J4', 'J5'] },
   { id: 'link', label: '평가 요소가 성취기준에 근거하는가', checklist: '4', rules: ['J6'] },
-  { id: 'perf', label: '수행평가·논술형 반영비율 30% 이상', checklist: '5·6', rules: ['J13'] },
+  { id: 'perf', label: '수행평가 30% 이상, 논술형 30% 이상(체육·음악·미술 20%)', checklist: '5·6', rules: ['J13'] },
   { id: 'sum', label: '반영비율 합계, 영역 만점 = 반영비율', checklist: '13', rules: ['J12'] },
   { id: 'exam', label: '정기시험 학기당 2회 이내, 1회면 50% 이하', rules: ['J18'] },
+  { id: 'examEssay', label: '정기시험에 논술형 문항이 있는가 (자유학기 제외)', checklist: '9', rules: ['J19'] },
+  { id: 'performance', label: '수업 밖 과제물이나 암기 재현만으로 채점하는지 확인', rules: ['J20'] },
   { id: 'absence', label: '결시자 처리 기준', checklist: '7·17', rules: ['J14'] },
   { id: 'required', label: '정의적 능력 평가·학적변동자 등 계획에 넣을 내용', checklist: '7·8', rules: ['J17'] },
   { id: 'rubric', label: '채점기준에 수행률·분량·감점·출석률을 쓰지 않았는가', checklist: '18', rules: ['J7'] },
@@ -111,13 +113,19 @@ export const CHECK_ITEMS: { id: string; label: string; checklist?: string; rules
 export function itemRows(reviews: Review[]): ItemRow[] {
   return CHECK_ITEMS.map((it) => {
     const bySev: Record<Severity, number> = { red: 0, orange: 0, gray: 0, yellow: 0 };
-    let flagged = 0;
+    let flagged = 0, sections = 0;
     for (const r of reviews) {
+      const ctx = r.ex.context;
+      if (!['sum', 'code', 'link'].includes(it.id) && !packForContext(ctx)) continue;
+      if (it.id !== 'sum' && ctx?.schoolLevel && ctx.schoolLevel !== '중학교') continue;
+      if (['exam', 'examEssay', 'perf'].includes(it.id) && (ctx?.freeSemester || r.input.examEssay?.freeSemester)) continue;
+      if (it.id === 'performance' && !r.input.performance?.length) continue;
+      sections++;
       const cs = r.result.cards.filter((c) => it.rules.includes(c.rule));
       if (cs.length) flagged++;
       for (const c of cs) bySev[c.severity]++;
     }
-    return { ...it, sections: reviews.length, flagged, bySev };
+    return { ...it, sections, flagged, bySev };
   });
 }
 

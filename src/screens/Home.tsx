@@ -20,19 +20,31 @@ export default function Home({ busy, error, onFiles, onSample, recent, appending
   const input = useRef<HTMLInputElement>(null);
   const [over, setOver] = useState(false);
   const [samples, setSamples] = useState<SampleEntry[]>([]);
+  const [attempt, setAttempt] = useState(0);
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
-    fetch(`${import.meta.env.BASE_URL}samples/v2/index.json`)
-      .then((r) => (r.ok ? r.json() : []))
-      .then(setSamples)
-      .catch(() => setSamples([]));
-  }, []);
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 12000);
+    let current = true;
+    setFailed(false);
+    fetch(import.meta.env.BASE_URL + 'samples/v2/index.json', { signal: controller.signal })
+      .then(async (r) => {
+        if (!r.ok) throw new Error('예시 목록을 불러오지 못했어요.');
+        const data: SampleEntry[] = await r.json();
+        if (!Array.isArray(data) || !data.length || data.some((s) => !s?.title || !s.file)) throw new Error('잘못된 예시 목록');
+        if (current) setSamples(data);
+      })
+      .catch(() => { if (current) setFailed(true); })
+      .finally(() => window.clearTimeout(timeout));
+    return () => { current = false; window.clearTimeout(timeout); controller.abort(); };
+  }, [attempt]);
 
   return (
     <div className="mx-auto flex w-[calc(100%-48px)] max-w-page flex-1 flex-col gap-6 py-8 narrow:w-[calc(100%-32px)] narrow:gap-5 narrow:pb-10 narrow:pt-6">
       <div>
         <h1 className="text-title font-extrabold tracking-[-0.03em] text-ink">교수·학습 및 평가 운영 계획서를 올려 주세요</h1>
         <p className="mt-1 text-body text-ink-3">
-          {appending ? '새로 올린 파일은 지금 전체 현황에 더해져요.' : '성취기준 코드, 문서 안의 숫자, 학업성적관리 지침을 한 번에 맞춰 봅니다.'}
+          {appending ? '새로 올린 파일은 지금 전체 현황에 더해져요.' : '중학교 성취기준과 문서 안의 숫자를 대조하고, 2026학년도 경기 중학교 지침을 점검해요.'}
           {!appending && <span className="inline-block sm:ml-1">파일은 서버로 보내지 않고 이 브라우저에서 처리해요.</span>}
         </p>
       </div>
@@ -89,6 +101,9 @@ export default function Home({ busy, error, onFiles, onSample, recent, appending
               ))}
               <span className="narrow:basis-full">여러 파일 · 전 교과 합본도 한 번에</span>
             </span>
+            <span className="px-2 text-center text-help text-ink-3">
+              수정본 저장은 HWPX·DOCX만 가능해요. PDF는 글자만 읽고 표의 점수와 비율은 점검하지 않아요.
+            </span>
           </>
         )}
       </div>
@@ -110,7 +125,7 @@ export default function Home({ busy, error, onFiles, onSample, recent, appending
                 <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-brand-blue-50 text-brand-blue narrow:hidden">{Icon.file()}</span>
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-body font-bold text-ink narrow:whitespace-normal narrow:text-balance">{s.title}</div>
-                  <div className="truncate text-help text-ink-3 narrow:mt-0.5 narrow:line-clamp-2 narrow:whitespace-normal">{s.desc}</div>
+                  <div className="break-keep text-help text-ink-3 narrow:mt-0.5">{s.desc}</div>
                 </div>
                 <button
                   type="button"
@@ -122,7 +137,11 @@ export default function Home({ busy, error, onFiles, onSample, recent, appending
                 </button>
               </li>
             ))}
-            {!samples.length && <li className="px-5 py-4 text-help text-ink-3">예시 문서를 불러오는 중…</li>}
+            {!samples.length && (
+              <li className="px-5 py-4 text-help text-ink-3" role="status">
+                {failed ? <>예시 목록을 불러오지 못했어요. <button type="button" className="font-bold text-brand-blue underline" onClick={() => setAttempt((n) => n + 1)}>다시 시도</button></> : "예시 문서를 불러오는 중…"}
+              </li>
+            )}
           </ul>
         </section>
 
@@ -146,7 +165,7 @@ export default function Home({ busy, error, onFiles, onSample, recent, appending
                 <a href="https://github.com/snackoverflovv/matmullim-demo/blob/main/docs/verification.md" target="_blank" rel="noreferrer" className="underline underline-offset-2">
                   검증 기록
                 </a>
-                <b className="text-ink">공개 계획서 911개로 시험</b>
+                <b className="text-ink">기존 검증 911개 문서</b>
               </li>
             </ul>
           </section>

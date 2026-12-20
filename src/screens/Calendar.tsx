@@ -167,6 +167,7 @@ function Grid({ sc, min, setMin }: { sc: SchoolCalendar; min: number; setMin: (n
           )}
         </div>
         <div className="rounded-lg border-l-4 border-brand-navy bg-brand-blue-50 px-3 py-2">
+          {sc.localGuide ? <>
           <div className="text-help font-bold text-brand-navy">근거 · {SPREAD_BASIS.source}</div>
           {SPREAD_BASIS.quotes.map((q) => (
             <p key={q.page} className="mt-1 text-help text-ink">
@@ -177,6 +178,7 @@ function Grid({ sc, min, setMin }: { sc: SchoolCalendar; min: number; setMin: (n
           <a href={SPREAD_BASIS.url} target="_blank" rel="noreferrer" className="mt-1 inline-flex items-center gap-1 text-help font-bold text-brand-blue hover:underline">
             원문 열기 {Icon.link()}
           </a>
+          </> : <p className="text-help text-ink-2">지역 지침을 적용하지 않았어요. 선택한 교과 수는 일정을 비교하기 위한 기준이에요.</p>}
         </div>
       </div>
     </section>

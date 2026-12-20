@@ -3,6 +3,7 @@
 // 요약표는 첫 "열"이 머리글이다(평가 종류 / 반영 비율 / 영역 / 영역 만점(반영비율) / 성취기준 / 평가요소 …).
 // 이 파일은 그런 문서를 데모의 데이터 모델(Assessment)로 바꾼다. 점검 규칙은 그대로 rules.ts를 쓴다.
 import { fillMerged, normalizeName } from './extract';
+import { performanceCells } from './performance';
 import { extractCodes, lookupAll, subjectOfCode, typoOf } from './standards';
 import { detectContext, dominantSubject, splitSections, type DocContext, type SubjectSection } from './context';
 import type { AiUse, Assessment, CellRef, CodeText, DocKind, Element, EssayRow, Extraction, ParsedDocument, ParsedTable, PlanStandard, RequiredPresence } from './types';
@@ -289,7 +290,8 @@ export function extractPublic(raw: ParsedDocument, hint?: string | SubjectSectio
   const required = requiredPresence(text, context.grades);
   const assessTables = new Set([...plan.map((a) => a.source.table), ...rubric.map((a) => a.source.table)]);
   const ai = findAiUse(doc, ranges[0][0], ranges[0][1], assessTables, text);
-  return { plan, rubric, planStandards, codeTexts, warnings, subjectRanges: ranges, context, essay: readEssay(doc), absence: findAbsence(raw, ranges[0][0], ranges[0][1]), malformed: findMalformed(doc, isSubj), required, ai };
+  const performance = performanceCells(doc, assessTables);
+  return { plan, rubric, planStandards, codeTexts, warnings, subjectRanges: ranges, context, essay: readEssay(doc), absence: findAbsence(raw, ranges[0][0], ranges[0][1]), malformed: findMalformed(doc, isSubj), required, ai, performance };
 }
 
 /** 파일 전체 글자 (제목·표·본문). 전 교과 합본은 공통 안내가 앞쪽에 한 번만 있어 구간이 아니라 파일 전체를 본다 */
@@ -346,6 +348,8 @@ const AI_MAKE = new RegExp(
 );
 /** 평가 칸에 붙은 표지: "(AI활용)", "AI 활용 음악 만들기", "생성형 AI 활용" */
 const AI_TAG = /\(\s*(?:생성형\s*)?AI\s*활용\s*\)|생성형\s*(?:AI|인공\s*지능)\s*(?:를|을)?\s*활용|AI\s*활용\s*[가-힣]{1,8}\s*(?:만들기|쓰기|제작|창작)|인공\s*지능\s*활용\s*[가-힣]{1,8}\s*(?:만들기|제작|창작)/;
+// '생성형 AI를 활용하지 않고 작성한다'는 도구 사용 과제가 아니다.
+const AI_WITHOUT = new RegExp(AI_TERM + String.raw`\s*(?:도구)?\s*(?:를|을|의)?\s*(?:도움\s*없이|없이|(?:활용|이용|사용)\s*(?:하지\s*(?:않|말)|없이|불가))`);
 /** 관리 방안·원칙을 적은 문장 (그 자체가 AI를 쓰는 평가 설명은 아니다) */
 const AI_GUARD_LINE = /보조적|맞춤형\s*피드백|공정성|신뢰성|부정\s*행위|사용\s*기록|채점\s*(에서\s*)?제외|금지|유의|원칙|독자적|출처|개인\s*정보|올바르게\s*활용|올바른\s*(?:AI|인공\s*지능)\s*활용/;
 /** 수업 방법(코스웨어·디지털 교과서 등)은 평가가 아니다 */
@@ -386,7 +390,7 @@ function findAiUse(doc: ParsedDocument, from: number, to: number, assessTables: 
           if (s.length < 6) continue;
           const tagged = AI_TAG.test(s);
           if (!tagged && !AI_MAKE.test(s)) continue;
-          if (AI_GUARD_LINE.test(s) || AI_TEACHING.test(s)) continue;
+          if (AI_WITHOUT.test(s) || AI_GUARD_LINE.test(s) || AI_TEACHING.test(s)) continue;
           if (!/생성형|GPT|뤼튼|Gemini|제미나이|코파일럿|Copilot/.test(s) && AI_CONTENT.test(s)) continue;
           // 성취기준 문장 자체는 평가 방법 설명이 아니다
           if (/^\[?\s*\d{1,2}\s*[가-힣]{1,4}\s*\d{2}\s*-\s*\d{2}\s*\]/.test(s)) continue;
