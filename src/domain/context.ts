@@ -92,27 +92,51 @@ export type DocContext = {
   region?: string;
   schoolLevel?: '초등학교' | '중학교' | '고등학교' | '특수학교';
   freeSemester?: boolean;
+  gradingMode?: 'free' | 'pass-fail' | 'unknown' | 'standard';
   scopeWarnings?: string[];
   curriculum?: Curriculum | 'mixed';
   /** 교육과정을 무엇으로 판단했는지 */
-  curriculumBasis: 'year-grade' | 'codes' | 'unknown';
+  curriculumBasis: 'year-grade' | 'codes' | 'unknown' | 'manual';
   title?: string;
   /** 표 번호 → 그 표가 속한 학년 (한 교과 파일에 여러 학년 계획이 섞여 있을 때) */
   tableGrades?: Record<number, number>;
 };
 
+/** 단원명보다 앞에 놓이는 학년 소제목. "3학년은 …" 같은 본문이나 목차 번호를 학년으로 읽지 않는다. */
+function gradeHeading(text: string): number[] {
+  const line = text.split('※', 1)[0].replace(/\s+/g, '').replace(/^(?:\d+|[가나다라마바사아자차카타파하])[.)]/, '');
+  const section = /^제?[123](?:[,·ㆍ~][123])*학년(?:[12]학기)?(?:성취기준별성취수준|성취기준에따른평가기준|성취기준과평가기준|단위성취수준)?$/;
+  const curriculum = /^\[?(?:2015|2022)개정교육과정\(20\d\d학년도[123](?:[,·ㆍ~][123])*학년\)\]?(?:성취기준별성취수준)?$/;
+  return section.test(line) || curriculum.test(line) ? schoolGrades(line) : [];
+}
+
 /** 표마다 바로 앞의 '○학년' 표지를 따라가며 학년을 매긴다. 표지가 없으면 비워 둔다. */
 export function gradesByTable(doc: ParsedDocument, from: number, to: number): Record<number, number> {
   const out: Record<number, number> = {};
+  const headings = new Map<number, number[]>();
+  for (const { before, text } of doc.paragraphs ?? []) {
+    if (before < from || before >= to || !text.includes('학')) continue;
+    const gs = gradeHeading(text);
+    if (!gs.length) continue;
+    // '1,2학년' 다음 '1) 1학년'처럼 범위를 좁힐 때만 채택한다. 상충하는 표지는 미정으로 둔다.
+    const prev = headings.get(before);
+    headings.set(before, prev ? prev.filter((g) => gs.includes(g)) : gs);
+  }
   let cur: number | undefined;
   for (let i = from; i < to; i++) {
     const t = doc.tables[i];
     if (!t) continue;
-    const marks = [t.title ?? '', ...(t.rows.length <= 3 ? t.rows.flat() : (t.rows[0] ?? []).slice(0, 1))]
+    const heading = headings.get(i);
+    if (heading) cur = heading.length === 1 ? heading[0] : undefined;
+    // title은 표 위의 마지막 문장을 복사한 값으로, '3학년 계획을 참고한다' 등 서술문도 들어간다.
+    const title = !heading && !/(?:다|함|음|임)[.。]?\s*$/.test(t.title ?? '') ? t.title : '';
+    const marks = [title, ...(t.rows.length <= 3 ? t.rows.flat() : (t.rows[0] ?? []).slice(0, 1))]
       .map((x) => (x ?? '').replace(/\s+/g, ' ').trim())
       .filter((x) => x && x.length <= 80);
     const found = new Set<number>();
     for (const m of marks) for (const g of schoolGrades(m)) found.add(g);
+    const grade = headerValues(doc, i, i + 1).grade?.trim();
+    if (grade && /^[123]$/.test(grade)) found.add(Number(grade));
     if (found.size === 1) cur = [...found][0];
     else if (found.size > 1) cur = undefined; // 여러 학년을 한 표에 (예: 학년별 반영비율 표)
     if (cur) out[i] = cur;
@@ -191,7 +215,11 @@ export function detectContext(doc: ParsedDocument, from = 0, to = doc.tables.len
   const ctx: DocContext = { subject, grades: [...grades].sort(), year, semester, curriculumBasis: 'unknown', title, ...scope };
   const tg = gradesByTable(doc, from, to);
   const tgSet = new Set(Object.values(tg));
-  if (tgSet.size > 1) { ctx.tableGrades = tg; tgSet.forEach((g) => grades.add(g)); ctx.grades = [...grades].sort(); }
+  if (tgSet.size > 1 || (grades.size > 1 && tgSet.size)) {
+    ctx.tableGrades = tg;
+    tgSet.forEach((g) => grades.add(g));
+    ctx.grades = [...grades].sort();
+  }
   const warnings: string[] = [];
   if (subject && !SUBJECTS.includes(subject)) warnings.push('이 과목의 성취기준은 대조 자료에 없어 원문과 직접 비교해야 해요.');
   if (fileYear && year && fileYear !== year) warnings.push(`파일명은 ${fileYear}학년도, 본문은 ${year}학년도예요. 본문 기준으로 점검했으니 적용 학년도를 확인해 주세요.`);

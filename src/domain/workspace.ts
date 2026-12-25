@@ -1,5 +1,6 @@
 // 앱이 다루는 단위: 올린 파일(Source) → 교과 구간마다 점검(Review). 바로 고치기와 직접 고치기는 Review의 문서 사본을 바꾸고 다시 점검한다.
 import { splitSections, type SubjectSection } from './context';
+import type { Overrides } from './adjustments';
 import { extractPublic, suggestPublicPairs } from './extract-public';
 import { readExamEssay } from './exam-essay';
 import { extractCodes } from './standards';
@@ -13,7 +14,7 @@ export const PATCHABLE: SourceKind[] = ['hwpx', 'docx'];
 /** bytes는 고친 파일을 다시 쓸 수 있는 형식(HWPX·Word)만 들고 있다. 나머지는 빈 버퍼 (여러 학교 파일을 한꺼번에 읽을 때 메모리 절약) */
 export type Source = { id: string; name: string; kind: SourceKind; bytes: ArrayBuffer; doc: ParsedDocument; fp?: string };
 
-export type CellEdit = { table: number; row: number; col: number; from: string; to: string; cardKey?: string; at: number };
+export type CellEdit = { table: number; row: number; col: number; from: string; to: string; cardKey?: string; at: number; batch?: number };
 
 export type Review = {
   id: string;
@@ -25,21 +26,22 @@ export type Review = {
   input: CheckInput;
   result: CheckResult;
   edits: CellEdit[];
+  overrides?: Overrides;
   /** 처음 점검했을 때의 카드 (고친 항목 표시용) */
   initial: Card[];
   memos: Record<string, string>;
   checkedAt: Date;
 };
 
-export function analyze(doc: ParsedDocument, section: SubjectSection): { ex: Extraction; input: CheckInput; result: CheckResult } {
-  const ex = extractPublic(doc, section);
+export function analyze(doc: ParsedDocument, section: SubjectSection, overrides?: Overrides, links: CheckInput['links'] = []): { ex: Extraction; input: CheckInput; result: CheckResult } {
+  const ex = extractPublic(doc, section, overrides);
   const input: CheckInput = {
     plan: ex.plan,
     rubric: ex.rubric,
     planStandards: ex.planStandards,
     codeTexts: ex.codeTexts,
     pairs: suggestPublicPairs(ex.plan, ex.rubric),
-    links: [],
+    links,
     format: 'public',
     context: ex.context,
     essay: ex.essay,
@@ -92,20 +94,62 @@ export function reviewsFor(source: Source): Review[] {
 
 const cloneDoc = (d: ParsedDocument): ParsedDocument => ({ ...d, tables: d.tables.map((t) => ({ ...t, rows: t.rows.map((r) => [...r]) })) });
 
+export function recheck(r: Review, overrides?: Overrides): Review {
+  const base = analyze(r.source.doc, r.section, overrides, r.input.links);
+  const next = r.edits.length ? analyze(r.doc, r.section, overrides, r.input.links) : base;
+  return { ...r, overrides, ...next, initial: base.result.cards, checkedAt: new Date() };
+}
+
+export const batchOf = (e: CellEdit) => e.batch ?? e.at;
+export function editGroups(r: Review): Map<number, CellEdit[]> {
+  const groups = new Map<number, CellEdit[]>();
+  for (const e of r.edits) {
+    const key = batchOf(e);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key)!.push(e);
+  }
+  return groups;
+}
+
+/** 뒤에서 같은 칸을 다시 고친 경우에는 뒤의 수정부터 취소한다. */
+export function canUndo(r: Review, batch: number): boolean {
+  const touched = new Set<string>();
+  for (const e of r.edits) {
+    const key = [e.table, e.row, e.col].join('/');
+    if (batchOf(e) === batch) touched.add(key);
+    else if (touched.has(key)) return false;
+  }
+  return touched.size > 0;
+}
+
+export function undoEdits(r: Review, batch: number | 'all'): Review {
+  if (!r.edits.length || (batch !== 'all' && !canUndo(r, batch))) return r;
+  const edits = batch === 'all' ? [] : r.edits.filter(e => batchOf(e) !== batch);
+  const doc = edits.length ? cloneDoc(r.source.doc) : r.source.doc;
+  for (const e of edits) {
+    const row = doc.tables[e.table]?.rows[e.row];
+    if (!row?.[e.col]?.includes(e.from)) return r;
+    row[e.col] = row[e.col].replace(e.from, () => e.to);
+  }
+  const next = analyze(doc, r.section, r.overrides, r.input.links);
+  return { ...r, doc, edits, ...next, checkedAt: new Date() };
+}
+
 /** 칸 글자 바꾸기 (원문 칸은 병합 시작 칸) → 다시 점검 */
 export function editCells(review: Review, changes: { ref: CellRef; from: string; to: string }[], cardKey?: string): Review {
   const doc = cloneDoc(review.doc);
   const edits: CellEdit[] = [];
+  const batch = review.edits.length ? batchOf(review.edits[review.edits.length - 1]) + 1 : 1;
   for (const { ref, from, to } of changes) {
     const row = doc.tables[ref.table]?.rows[ref.row];
     if (!row || row[ref.col] === undefined) continue;
     const cell = row[ref.col];
     if (!cell.includes(from)) continue;
     row[ref.col] = cell.replace(from, () => to);
-    edits.push({ table: ref.table, row: ref.row, col: ref.col, from, to, cardKey, at: Date.now() });
+    edits.push({ table: ref.table, row: ref.row, col: ref.col, from, to, cardKey, at: Date.now(), batch });
   }
   if (!edits.length) return review;
-  const a = analyze(doc, review.section);
+  const a = analyze(doc, review.section, review.overrides, review.input.links);
   return { ...review, doc, ...a, edits: [...review.edits, ...edits], checkedAt: new Date() };
 }
 

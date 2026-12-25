@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { STANDARD_COUNT } from '../domain/standards';
-import { RULE_PACKS } from '../domain/rulepacks';
+import { CURRICULUM_NOTICES, STANDARD_COUNT, SUBJECTS } from '../domain/standards';
+import { GG_2026_MIDDLE as gg, GG_GUIDE_2026 as guide, RULE_PACKS } from '../domain/rulepacks';
 import { Icon } from '../ui/primitives';
 
 export type SampleEntry = { file: string; title: string; desc: string };
@@ -155,7 +155,7 @@ export default function Home({ busy, error, onFiles, onSample, recent, appending
               </li>
               <li className="flex justify-between gap-3">
                 <span>교과</span>
-                <b className="text-ink">중학교 24개 교과</b>
+                <b className="text-ink">중학교 {SUBJECTS.length}개 교과</b>
               </li>
               <li className="flex justify-between gap-3">
                 <span>적용 지침</span>
@@ -167,7 +167,22 @@ export default function Home({ busy, error, onFiles, onSample, recent, appending
                 </a>
                 <b className="text-ink">기존 검증 911개 문서</b>
               </li>
+              <li className="flex justify-between gap-3">
+                <a className="underline underline-offset-2" href="https://github.com/snackoverflovv/matmullim-demo/blob/main/docs/recheck.md" target="_blank" rel="noreferrer">이번 재검증</a>
+                <b className="text-ink">학교 문서 17개 · 170개 구간</b>
+              </li>
             </ul>
+            <details className="mt-3 border-t border-line pt-3 text-help leading-relaxed text-ink-2">
+              <summary className="cursor-pointer font-bold text-brand-blue">검증 내역과 점검 기준 출처</summary>
+              <div className="mt-3 space-y-3 break-keep [&_a]:text-brand-blue [&_a]:underline [&_a]:underline-offset-2">
+                <p><b>2026.12.25 · 점검 기능 업데이트</b><br />학년이 섞인 계획서와 시험 미실시 표기를 구분하고, 수정 파일을 저장하기 전에 다시 읽어 대조해요.</p>
+                <p>공개 문서 20개 중 17개를 읽었고 암호화된 3개는 제외했어요. 이전 911개와 합산하지 않아요. 시험용으로 바꾼 16개 사례는 모두 예상과 일치했고, HWPX 10개에서 수정한 39곳을 다시 확인했어요.</p>
+                <p><b>중학교 성취기준</b><br />교육부 고시 <a href={CURRICULUM_NOTICES['2015']} target="_blank" rel="noreferrer">제2015-74호</a> · <a href={CURRICULUM_NOTICES['2022']} target="_blank" rel="noreferrer">제2022-33호</a><br />대조 자료 반영일 2026.10.26</p>
+                <p><a href={gg.url} target="_blank" rel="noreferrer">{gg.source}</a><br />논술형 {gg.essayMin.page} · 수행평가 {gg.perfMin.page} · 결시 {gg.absence.page}</p>
+                <p><a href={guide.url} target="_blank" rel="noreferrer">{guide.source}</a><br />평가 시기 {guide.timing.page} · AI 활용 {guide.aiPrinciples.page}<br />지역 기준 파일 수정일 2026.12.20</p>
+                <p>표시한 날짜는 앱 반영일이에요. 다른 지역이나 학년도에는 해당 교육청의 지침을 확인해 주세요.</p>
+              </div>
+            </details>
           </section>
           <button
             type="button"

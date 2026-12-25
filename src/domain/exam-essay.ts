@@ -1,6 +1,7 @@
 import type { SubjectSection } from './context';
 import { GG_2026_MIDDLE } from './rulepacks';
 import { decimalText } from './weight-conflicts';
+import { freeSemesterTitle } from './grading';
 import type { Assessment, Card, CellRef, CheckInput, ParsedDocument, PassedCheck } from './types';
 
 type Ratio = { value: number; ref: CellRef; text: string };
@@ -24,7 +25,7 @@ export function readExamEssay(doc: ParsedDocument, section: SubjectSection, plan
     ...(doc.paragraphs ?? []).filter((p) => p.before >= from && (p.before < to || to === doc.tables.length)).map((p) => p.text),
   ].join('\n').replace(/[ \t]/g, '');
   const oral = /논술형[^.]{0,60}구술[^.]{0,12}대체|구술[^.]{0,12}논술형[^.]{0,12}대체/.test(text);
-  const freeSemester = headings.some((h) => /자유학[기년](?!제외|아님|미운영)/.test(compact(h)));
+  const freeSemester = headings.some(freeSemesterTitle);
   const rows: ExamEssayEvidence['rows'] = {};
   const exams = plan.filter(written);
   for (const table of new Set(exams.map((a) => a.source.table))) {
@@ -59,7 +60,7 @@ export function readExamEssay(doc: ParsedDocument, section: SubjectSection, plan
  * 호출부가 관할 교육청·학년도·학교급을 먼저 확인한다. */
 export function checkExamEssay(input: CheckInput, cards: Card[], passed: PassedCheck[], pending: string[] = []): void {
   const evidence = input.examEssay;
-  if (input.format !== 'public' || input.context?.freeSemester || evidence?.freeSemester) return;
+  if (input.format !== 'public' || (input.context?.gradingMode ? input.context.gradingMode !== 'standard' : input.context?.freeSemester || evidence?.freeSemester)) return;
   const writtenTables = new Set(input.plan.filter(written).map((a) => a.source.table));
   let confirmed = 0;
   for (const table of writtenTables) {

@@ -6,6 +6,7 @@ import JSZip from 'jszip';
 import { parseHwpx } from './hwpx';
 import { parseDocx, parseOdt, parseXlsx, zipKind } from './office';
 import { patchDocx } from './office-patch';
+import { verifySaved } from './verify-saved';
 import { reviewsFor, setCellText, type Source } from './workspace';
 import type { ParsedDocument, ParsedTable } from './types';
 
@@ -158,6 +159,7 @@ describe('Word·Excel·ODT 읽기', () => {
     const second = setCellText(first, { ...ref, col: 1 }, '기본점수 $& 확인');
     const edited = setCellText(second, { ...ref, col: 2 }, '새 값');
     const { bytes, applied, skipped } = await patchDocx(input, edited.edits);
+    await expect(verifySaved(doc, 'docx', { bytes, applied, skipped }, edited.edits)).resolves.toMatchObject({ total: 3, applied: 3 });
     expect(skipped).toEqual([]);
     expect(applied).toHaveLength(3);
     const after = await parseDocx(bytes, '빈칸.docx', 'plan');

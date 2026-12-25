@@ -32,6 +32,10 @@ for (const [subject, cur] of Object.entries(RAW.subjects)) {
 }
 
 export const DB_SOURCES = RAW.sources;
+export const CURRICULUM_NOTICES: Record<Curriculum, string> = {
+  '2015': 'https://www.moe.go.kr/boardCnts/viewRenew.do?boardID=141&boardSeq=60747&lev=0&m=040401&opType=N&page=1&s=moe&searchType=null&statusYN=C',
+  '2022': 'https://www.moe.go.kr/boardCnts/viewRenew.do?boardID=141&boardSeq=93458&lev=0&m=040401&opType=N&page=1&s=moe&searchType=null&statusYN=W',
+};
 export const SUBJECTS = [...bySubject.keys()];
 export const STANDARD_COUNT = { '2015': byCurriculum['2015'].size, '2022': byCurriculum['2022'].size };
 

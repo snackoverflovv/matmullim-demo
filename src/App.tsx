@@ -4,6 +4,7 @@ import { EncryptedHwpxError, parseHwpx } from './domain/hwpx';
 import { isPdf, parsePdf } from './domain/pdf-text';
 import { coverageText, hasPdfText, reviewCoverage, unreadablePdfMessage } from './domain/coverage';
 import { exportWarning } from './domain/export-status';
+import { verifySaved } from './domain/verify-saved';
 import { parseDocx, parseOdt, parseXlsx, zipKind } from './domain/office';
 import { runChecks } from './domain/rules';
 import type { Card, CellRef } from './domain/types';
@@ -169,6 +170,7 @@ export default function App() {
   const [current, setCurrent] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string>();
+  const [saveCheck, setSaveCheck] = useState<{ review: Review; message: string }>();
   const [reportAll, setReportAll] = useState(false);
   const [order, setOrder] = useState<string[]>([]);
   const [stats, setStats] = useState<LoadStats | null>(null);
@@ -325,8 +327,10 @@ export default function App() {
           : (await import('./domain/office-patch')).patchDocx;
         const out = await patch(r.source.bytes, edits);
         const warning = exportWarning(out);
+        const check = out.applied.length ? await verifySaved(r.source.doc, kind, out, edits) : undefined;
         if (warning && !window.confirm(warning)) return null;
-        if (out.applied.length) {
+        if (check) {
+          setSaveCheck({ review: r, message: '수정본 재확인 · 수정 ' + check.total + '건 중 ' + check.applied + '건 반영 · 표 ' + check.tables + '개와 본문 대조 완료' + (warning ? ' (일부 반영)' : '') });
           return {
             name: `${base}_${warning ? '일부반영' : '맞물림수정'}.${kind}`,
             data: out.bytes,
@@ -334,7 +338,8 @@ export default function App() {
           };
         }
       } catch {
-        if (!window.confirm('수정본을 만들지 못했어요. 화면의 수정 내용은 남아 있어요. 대신 점검 목록을 TXT로 받을까요?')) return null;
+        setSaveCheck(undefined);
+        if (!window.confirm('수정본을 만들거나 원문과 대조하지 못해 파일 저장을 중단했어요. 화면의 수정 내용은 남아 있어요. 대신 점검 목록을 TXT로 받을까요?')) return null;
       }
     }
     return { name: `${base}_${edits.length ? '수정목록' : '점검목록'}.txt`, data: summaryText(sameFile), type: 'text/plain;charset=utf-8' };
@@ -463,6 +468,12 @@ export default function App() {
         </div>
       )}
       <main className="flex min-h-0 flex-1 flex-col print:block">
+        {step === 'review' && saveCheck && saveCheck.review === review && (
+          <div role="status" className="flex items-center justify-center gap-3 bg-brand-blue-50 px-4 py-1.5 text-help text-brand-navy print:hidden">
+            {saveCheck.message}
+            <button type="button" aria-label="수정본 재확인 안내 닫기" className="p-1" onClick={() => setSaveCheck(undefined)}>✕</button>
+          </div>
+        )}
         <Suspense fallback={<Opening />}>
         {step === 'upload' &&
           (opening ? <Opening /> : <Home busy={busy} error={error} onFiles={onFiles} onSample={onSample} recent={recent} appending={appendNext && reviews.length > 0} onCompare={() => openCompare()} />)}
@@ -520,8 +531,9 @@ export default function App() {
         )}
         {step === 'review' && review && !focus && (
           <ReviewScreen
-            key={review.id}
+            key={review.id + JSON.stringify(review.overrides)}
             review={review}
+            onUpdate={update}
             onQuickFix={onQuickFix}
             onEditCell={onEditCell}
             onMemo={onMemo}

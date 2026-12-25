@@ -5,8 +5,10 @@
 import { fillMerged, normalizeName } from './extract';
 import { decimalText, percentValue, readWeightConflicts } from './weight-conflicts';
 import { performanceCells } from './performance';
+import { detectGradingMode, gradingMessage } from './grading';
 import { extractCodes, lookupAll, subjectOfCode, typoOf } from './standards';
 import { detectContext, dominantSubject, splitSections, type DocContext, type SubjectSection } from './context';
+import { adjustContext, type Overrides } from './adjustments';
 import type { AiUse, Assessment, CellRef, CodeText, DocKind, Element, EssayRow, Extraction, ParsedDocument, ParsedTable, PlanStandard, RequiredPresence } from './types';
 
 const norm = (s: string) => (s ?? '').replace(/\s+/g, '').replace(/[()（）]/g, '');
@@ -57,6 +59,40 @@ function splitElements(text: string): string[] {
     .filter((s) => s.length > 1 && !/^[-–‒·.]$/.test(s));
 }
 
+const unusedMark = (s: string) => /^(?:[-‒–—‐−·.∙ㆍ․‧・⦁•⋅…]+|미실시|해당없음|없음|시행안함|미시행|실시하지않음)$/.test(norm(s));
+
+/** “·” 자체는 0점도 미실시도 아니다. 같은 회차의 다른 문항과 표 전체를 함께 확인한다. */
+function unusedExamColumns(
+  t: ParsedTable, g: string[][], missing: number[], active: Assessment[],
+  labels: { nameRow: number; maxRow: number; whenRow: number; stdRow: number; elRow: number; essayRow: number; upperRow: number },
+): boolean {
+  if (active.some((a) => a.weightPercent === undefined || a.weightPercent < 0 || a.weightPercent > 100)
+    || Math.abs(active.reduce((s, a) => s + (a.weightPercent ?? 0), 0) - 100) > 1e-9) return false;
+  const { nameRow, maxRow, whenRow, stdRow, elRow, essayRow, upperRow } = labels;
+  const exams = active.filter((a) => a.method === '지필');
+  const heading = (c: number) => norm(g[nameRow]?.[c] ?? '');
+  return missing.every((c) => {
+    const name = heading(c);
+    const nameExempt = /미실시|미시행|해당없음/.test(name);
+    if (!unusedMark(g[maxRow][c]) && !(nameExempt && !norm(g[maxRow][c]))) return false;
+    const same = exams.filter((a) => /[1-5][차회]|중간|기말/.test(name) && heading(a.source.col) === name);
+    if (same.length) {
+      // 예: 1차 선택형 100점, 논술형 “-”. 회차의 실시 시기와 성취기준은 두 열을 병합해 적을 수 있다.
+      if (same.some((a) => a.maxScore === undefined) || same.reduce((sum, a) => sum + (a.maxScore ?? 0), 0) !== 100) return false;
+    } else if (/\d+(?:[.,]\d+)?(?:점|%|월|주)/.test(name)) return false;
+    for (const r of [whenRow, stdRow, elRow, essayRow, upperRow]) {
+      const text = norm(g[r]?.[c] ?? '');
+      if (!text || unusedMark(text) || ((r === essayRow || r === upperRow) && /^0(?:[.,]0+)?%?$/.test(text))) continue;
+      // 다른 시험에도 걸쳐 있는 공통 셀은 미실시 칸만의 일정이나 근거가 아니다.
+      const shared = t.spans.some((s) => s.row === r && s.col <= c && c < s.col + s.colSpan
+        && exams.some((a) => s.col <= a.source.col && a.source.col < s.col + s.colSpan));
+      if (!shared) return false;
+    }
+    // 배점과 합계만 있고 시기·근거를 대조할 수 없는 공란은 보류한다.
+    return nameExempt || /미실시|미시행|해당없음/.test(norm(g[maxRow][c])) || same.length > 0 || whenRow >= 0 || stdRow >= 0;
+  });
+}
+
 /** 요약표 하나 → 평가 목록 */
 function readSummary(t: ParsedTable, ti: number): Assessment[] {
   const g = fillMerged(t);
@@ -77,6 +113,9 @@ function readSummary(t: ParsedTable, ti: number): Assessment[] {
   const whenRow = find(/^(평가)?(실시|시행)?(시기|일정)(주|월|월주|월·주)?$/);
   const stdRow = find(/성취기준|평가내용/, maxRow + 1);
   const elRow = find(/평가요소|평가내용|세부내용/, maxRow + 1);
+  const essayRow = find(/^논술형(?:평가)?(?:반영)?비율%?$/, maxRow + 1);
+  const upperRow = find(/^(영역별?)?(반영|배점)비율%?$/, 0, maxRow);
+  const missingExams: number[] = [];
   const out: Assessment[] = [];
   const width = g[0]?.length ?? 0;
   let incomplete = false;
@@ -109,9 +148,14 @@ function readSummary(t: ParsedTable, ti: number): Assessment[] {
         }
       }
     }
+    if (/정기|지필/.test(head) && max === undefined && unusedMark(cell) && weight !== undefined) {
+      if (weight === 0) missingExams.push(c);
+      else incomplete = true;
+      continue;
+    }
     if (max === undefined && weight === undefined) {
-      if ((g[maxRow][c] ?? '').trim() && !/^[-‒·.∙ㆍ]$/.test((g[maxRow][c] ?? '').trim())) incomplete = true;
-      else if (/정기|지필/.test(head)) incomplete = true;
+      if (/정기|지필/.test(head)) missingExams.push(c);
+      else if ((cell.trim() && !unusedMark(cell)) || (/수행/.test(head) && nameAt && !unusedMark(nameAt))) incomplete = true;
       continue;
     }
     // 맨 끝 합계 칸("100%", "100점(100%)")은 건너뛴다.
@@ -169,6 +213,7 @@ function readSummary(t: ParsedTable, ti: number): Assessment[] {
   const total = ws.reduce((x, y) => x + y, 0);
   const dropIdx = out.findIndex((a, i) => a.weightPercent === 100 && Math.abs(total - ws[i] - 100) < 1e-9);
   if (dropIdx >= 0 && out.length > 2) out.splice(dropIdx, 1);
+  if (missingExams.length && !unusedExamColumns(t, g, missingExams, out, { nameRow, maxRow, whenRow, stdRow, elRow, essayRow, upperRow })) incomplete = true;
   if (incomplete) for (const a of out) a.incomplete = true;
   return out;
 }
@@ -250,9 +295,9 @@ function readCodeTexts(doc: ParsedDocument, kind: DocKind): CodeText[] {
   return out;
 }
 
-export function extractPublic(raw: ParsedDocument, hint?: string | SubjectSection): Extraction & { subjectRanges: [number, number][]; context: DocContext } {
+export function extractPublic(raw: ParsedDocument, hint?: string | SubjectSection, overrides?: Overrides): Extraction & { subjectRanges: [number, number][]; context: DocContext } {
   const { doc, ranges, section } = selectSubject(raw, hint);
-  const context = detectContext(raw, ranges[0][0], ranges[0][1], section?.subject ?? (typeof hint === 'string' ? hint : undefined), section?.grades);
+  const context = adjustContext(detectContext(raw, ranges[0][0], ranges[0][1], section?.subject ?? (typeof hint === 'string' ? hint : undefined), section?.grades), overrides);
   // 교과를 끝내 모르면 중학교 교과 코드는 모두 받는다
   const isSubj = (c: string) => (context.subject ? subjectOfCode(c) === context.subject : !!subjectOfCode(c));
   const plan: Assessment[] = [];
@@ -288,7 +333,9 @@ export function extractPublic(raw: ParsedDocument, hint?: string | SubjectSectio
             if ((isSubj(m[0]) || typoOf(m[0], { subject: context.subject })) && !planStandards.some((s) => s.code === m[0]))
               planStandards.push({ code: m[0], text: '', ref: ref('plan', ti, ri, ci) });
   const warnings: string[] = [];
-  if (!plan.length) warnings.push('공시 양식의 평가 요약표(영역 만점·반영비율)를 찾지 못했어요.');
+  context.gradingMode = detectGradingMode(raw, ranges[0], context, plan, section?.title);
+  context.freeSemester = context.gradingMode === 'free';
+  if (!plan.length) warnings.push(gradingMessage(context.gradingMode) || '공시 양식의 평가 요약표(영역 만점·반영비율)를 찾지 못했어요.');
   // 같은 이름의 평가가 요약표에 두 번 이상 나오면(학년별 반복) 이름 뒤에 표 번호를 붙인다
   const seen = new Map<string, number>();
   const firstTable = new Map<string, number>();

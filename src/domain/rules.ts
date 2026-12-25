@@ -52,6 +52,7 @@ function computeReliable(input: CheckInput) {
   const c = ctxOf(input);
   if (c.curriculumBasis !== 'year-grade' || !c.year) return;
   const score = new Map<number, { ok: number; bad: number }>();
+  const allExact = new Map<number, boolean>();
   const bump = (t: number, k: 'ok' | 'bad') => { const v = score.get(t) ?? { ok: 0, bad: 0 }; v[k]++; score.set(t, v); };
   const expected = (t: number) => {
     const g = c.tableGrades ? c.tableGrades[t] : c.grades.length === 1 ? c.grades[0] : undefined;
@@ -61,6 +62,7 @@ function computeReliable(input: CheckInput) {
     const cur = expected(ct.ref.table);
     if (!cur) continue;
     const here = lookupStandard(ct.code, cur), there = lookupStandard(ct.code, cur === '2022' ? '2015' : '2022');
+    if (c.tableGrades) allExact.set(ct.ref.table, allExact.get(ct.ref.table) !== false && !!here && sameWording(ct.text, here.text));
     if (here && similarity(ct.text, here.text) >= 0.85) bump(ct.ref.table, 'ok');
     else if (there && similarity(ct.text, there.text) >= 0.85) bump(ct.ref.table, 'bad');
   }
@@ -82,7 +84,10 @@ function computeReliable(input: CheckInput) {
     if (ok >= 3 && ok >= 3 * bad) for (const a of [...input.plan, ...input.rubric]) reliable.add(a.source.table);
     return;
   }
-  reliable = new Set([...score.entries()].filter(([, v]) => v.ok >= 2 && v.ok >= 3 * v.bad).map(([t]) => t));
+  // 한 문장만 있는 월별·단원별 표도 학년 표지가 있고 원문이 모두 일치하면 미확정으로 남기지 않는다.
+  // 다른 교육과정의 코드가 섞이거나 문장이 다르면 기존의 교차 확인 기준을 그대로 적용한다.
+  reliable = new Set([...score.entries()].filter(([t, v]) =>
+    (v.ok >= 2 && v.ok >= 3 * v.bad) || (v.bad === 0 && allExact.get(t))).map(([t]) => t));
 }
 
 // ---------- 정렬 맵 ----------
@@ -820,7 +825,9 @@ function j13(input: CheckInput, cards: Card[], passed: PassedCheck[], pending: s
       continue;
     }
     if (!validWeights(as)) {
-      pending.push('반영비율 합계를 확인한 뒤 수행평가 비율을 다시 점검하세요.');
+      pending.push(as.some((a) => a.incomplete)
+        ? '평가 요약표의 미실시 표시·시기·배점과 반영비율 합계를 확인한 뒤 수행평가 비율을 다시 점검하세요.'
+        : '반영비율 합계를 확인한 뒤 수행평가 비율을 다시 점검하세요.');
       continue;
     }
     if (as.some((a) => !isWritten(a) && !/수행/.test(a.method ?? ''))) {
@@ -1082,7 +1089,8 @@ export function runChecks(input: CheckInput): CheckResult {
   const pending: string[] = [];
   const ctx = ctxOf(input);
   const middle = !ctx.schoolLevel || ctx.schoolLevel === '중학교';
-  j12(input, cards, passed);
+  const graded = ctx.gradingMode ? ctx.gradingMode === 'standard' : !ctx.freeSemester && !input.examEssay?.freeSemester;
+  if (graded) j12(input, cards, passed);
   if (middle) {
     computeReliable(input);
     j4(input, cards, passed);
@@ -1093,7 +1101,7 @@ export function runChecks(input: CheckInput): CheckResult {
   }
   // 공시 문서에는 학년도·지역·학교급이 맞는 지침만 적용한다.
   if (packForContext(ctx)) {
-    if (!ctx.freeSemester && !input.examEssay?.freeSemester) {
+    if (graded) {
       j13(input, cards, passed, pending);
       j18(input, cards, passed, pending);
       checkExamEssay(input, cards, passed, pending);

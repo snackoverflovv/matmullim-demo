@@ -1,6 +1,6 @@
 // 2015·2022 개정 성취기준 나란히 보기. 같은 코드라도 두 교육과정의 문장이 다르다는 것을 직접 찾아보게 한다.
 import { useMemo, useState } from 'react';
-import { curriculumLabel, lookupStandard, normCode, standardsFor, SUBJECTS, type StandardEntry } from '../domain/standards';
+import { CURRICULUM_NOTICES, curriculumLabel, lookupStandard, normCode, standardsFor, SUBJECTS, type StandardEntry } from '../domain/standards';
 import { splitLead, wordDiff } from '../ui/diff';
 
 type Props = { initialCode?: string; initialSubject?: string; onBack: () => void };
@@ -75,7 +75,7 @@ export default function Compare({ initialCode, initialSubject, onBack }: Props) 
         ))}
       </ol>
       {rows.length > 80 && <p className="mt-4 text-help text-ink-3">앞의 80개만 보여요. 코드나 낱말로 좁혀 보세요.</p>}
-      <p className="mt-8 text-help text-ink-3">출처: 교육부 고시 제2015-74호, 제2022-33호 중학교 성취기준 원문</p>
+      <p className="mt-8 text-help text-ink-3">교육부 고시 원문 · <a className="underline" href={CURRICULUM_NOTICES['2015']} target="_blank" rel="noreferrer">제2015-74호</a> · <a className="underline" href={CURRICULUM_NOTICES['2022']} target="_blank" rel="noreferrer">제2022-33호</a> · 쪽수는 교과별 자료에 수록된 경우만 표시해요.</p>
     </div>
   );
 }
@@ -86,13 +86,13 @@ function Pair({ row }: { row: Row }) {
   return (
     <div className="mt-2 grid grid-cols-2 gap-6 narrow:grid-cols-1 narrow:gap-3">
       <div>
-        <p className="text-help font-bold text-ink-3">{curriculumLabel('2015')}</p>
+        <p className="text-help font-bold text-ink-3">{curriculumLabel('2015')}{old?.page ? ' · ' + old.page + '쪽' : ''}</p>
         <p className="mt-0.5 text-body text-ink-2">
           {!old ? <span className="text-ink-3">이 코드 없음</span> : d ? d.from.map((p, i) => <Bit key={i} text={p.text} on={!p.same} tone="old" />) : old.text}
         </p>
       </div>
       <div>
-        <p className="text-help font-bold text-brand-navy">{curriculumLabel('2022')}</p>
+        <p className="text-help font-bold text-brand-navy">{curriculumLabel('2022')}{now?.page ? ' · ' + now.page + '쪽' : ''}</p>
         <p className="mt-0.5 text-body text-ink">
           {!now ? <span className="text-ink-3">이 코드 없음</span> : d ? d.to.map((p, i) => <Bit key={i} text={p.text} on={!p.same} tone="now" />) : now.text}
         </p>

@@ -12,11 +12,13 @@ import { cellsOf, insertExample, insertPlace, isInsertCard, kindLabel } from './
 import { locLabel, repeatedPlaces } from './locLabel';
 import { cardPriority, Codes } from './Focus';
 import { Proof } from './Proof';
+import { ReviewTools } from './ReviewTools';
 
 export { locLabel };
 
 type Props = {
   review: R;
+  onUpdate: (review: R) => void;
   onQuickFix: (card: Card) => void;
   onEditCell: (ref: CellRef, text: string) => void;
   onMemo: (key: string, text: string | null) => void;
@@ -60,7 +62,7 @@ const readHint = () => {
   }
 };
 
-export default function Review({ review, onQuickFix, onEditCell, onMemo, onMap, onReport, onDownload, fileEdited, onBack, backLabel, onCompare }: Props) {
+export default function Review({ review, onUpdate, onQuickFix, onEditCell, onMemo, onMap, onReport, onDownload, fileEdited, onBack, backLabel, onCompare }: Props) {
   const { result, doc, section, ex } = review;
   // 번호는 처음 점검 때 정한 것을 끝까지 쓴다 (고쳐도 '3번'이 그대로 3번). 고친 뒤 새로 생긴 지적은 뒤에 붙는다
   const firstNo = useMemo(() => new Map([...review.initial].sort((a, b) => cardPriority(a) - cardPriority(b)).map((c, i) => [c.key, i + 1])), [review.initial]);
@@ -93,7 +95,13 @@ export default function Review({ review, onQuickFix, onEditCell, onMemo, onMap, 
     prevCounts.current = n;
     prevKeys.current = new Set(result.cards.map((c) => c.key));
     // 이 화면에서 새로 고친 것만 알린다 (다른 화면에서 고치고 넘어온 것은 빼고)
-    if (review.edits.length <= seenEdits.current) return;
+    if (review.edits.length < seenEdits.current) {
+      seenEdits.current = review.edits.length;
+      setFlash({ text: '수정을 취소하고 다시 점검했어요.' });
+      const timer = setTimeout(() => setFlash(null), 3000);
+      return () => clearTimeout(timer);
+    }
+    if (review.edits.length === seenEdits.current) return;
     seenEdits.current = review.edits.length;
     const last = review.edits[review.edits.length - 1];
     const added = result.cards.filter((c) => !before.has(c.key) && c.severity !== 'yellow');
@@ -218,6 +226,7 @@ export default function Review({ review, onQuickFix, onEditCell, onMemo, onMap, 
                 {(!ctx?.schoolLevel || ctx.schoolLevel === '중학교') && ctx?.curriculum === 'mixed' && <Chip tone="blue">2015·2022 개정 혼재</Chip>}
                 {ctx?.year && <Chip>{ctx.year}학년도</Chip>}
                 <Chip tone={pack ? 'green' : undefined}>{scopeLabel(ctx)}</Chip>
+                <ReviewTools review={review} update={onUpdate} />
                 <span className="truncate narrow:basis-full">{review.source.name}</span>
               </div>
             </div>

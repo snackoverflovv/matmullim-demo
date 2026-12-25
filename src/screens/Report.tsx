@@ -10,7 +10,7 @@ import { SEVERITY } from '../ui/helpers';
 import { Button, Icon } from '../ui/primitives';
 import { insertPlace, isInsertCard, kindLabel } from './cardInfo';
 import { locLabel, repeatedPlaces } from './locLabel';
-import { STATUS_LABEL, statusOf } from './Overview';
+import { READINESS, submissionSummary, submissionTotals } from './submission';
 
 const ORDER: Severity[] = ['red', 'orange', 'gray', 'yellow'];
 const fmt = (d: Date) => `${d.getFullYear()}. ${d.getMonth() + 1}. ${d.getDate()}. ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
@@ -21,12 +21,12 @@ const DATA_CREDIT = `성취기준 데이터: ${[DB_SOURCES['2015'], DB_SOURCES['
 
 const appliedBasis = (r: Review) => {
   const c = r.ex.context;
-  if (c?.schoolLevel && c.schoolLevel !== '중학교') return ['문서 내 수치 대조', '중학교 기준 제외'];
+  if (c?.schoolLevel && c.schoolLevel !== '중학교') return [...(r.result.cards.length || r.result.passed.length ? ['문서 내 수치 대조'] : []), '중학교 기준 제외'];
   const pack = packForContext(c);
   const local = (rule: string) => !['J4', 'J5', 'J6', 'J12', 'J12-weight', 'S5'].includes(rule);
   const used = r.result.cards.some((x) => local(x.rule)) || r.result.passed.some((x) => local(x.rule));
   const items = r.result.cards.some((x) => ['J4','J5'].includes(x.rule)) || r.result.passed.some((x) => ['J4','J5'].includes(x.rule)) ? [STD_LABEL] : [];
-  if (r.ex.plan.length) items.push('문서 내 수치 대조');
+  if (r.result.cards.some(x => x.rule === 'J12') || r.result.passed.some(x => x.rule === 'J12' || x.rule === 'J12-weight')) items.push('문서 내 수치 대조');
   items.push(pack && used ? pack.source + (c?.region ? '' : ' (지역 미표기)') : '지역 지침 미적용');
   return items;
 };
@@ -61,7 +61,7 @@ export default function Report({ reviews, onBack, cover = false, calendarMin }: 
           {cover && (
             <label className="flex cursor-pointer items-center gap-2 text-help font-bold text-ink-2">
               <input type="checkbox" checked={onlyProblems} onChange={(e) => setOnlyProblems(e.target.checked)} className="h-4 w-4 accent-brand-navy" />
-              문제 있는 교과만 ({sorted.filter(hasProblem).length}개)
+              오류·지침 차이가 있는 교과만 ({sorted.filter(hasProblem).length}개)
             </label>
           )}
           <Button variant="primary" onClick={() => window.print()}>
@@ -106,6 +106,7 @@ function CoverPage({ reviews, now }: { reviews: Review[]; now: Date }) {
     { red: 0, orange: 0, gray: 0 },
   );
   const criteria = [...new Set(reviews.flatMap(appliedBasis))];
+  const summary = submissionTotals(reviews);
   const th = 'border border-[#c5ced8] px-2 py-1.5 text-left font-bold';
   const td = 'border border-[#c5ced8] px-2 py-1.5';
   return (
@@ -120,8 +121,15 @@ function CoverPage({ reviews, now }: { reviews: Review[]; now: Date }) {
           <Row k="대상" v={`파일 ${files.length}개 · 교과 ${reviews.length}개`} />
           <Row k="결과" v={`확인된 오류 ${tot.red}건 · 지침과 다름 ${tot.orange}건 · 확인 필요 ${tot.gray}건`} />
           <Row k="점검 기준" v={criteria.join(' · ')} />
+          <Row k="제출 전 점검" v={`수정 필요 ${summary.fix}개 교과 · 추가 확인 필요 ${summary.check}개 교과 · 확인된 오류 없음 ${summary.clear}개 교과`} />
         </tbody>
       </table>
+
+      <p className="mt-2 text-[12px] text-ink-2">
+        {summary.limited > 0 && <b className="text-[#7a5d00]">위 교과 중 점검 제한 {summary.limited}개 · </b>}
+        전체 현황에서 통과해도 코드·원문·비율·만점·시기·결시 중 대조 근거가 빠진 항목은 추가 확인이 필요합니다.
+        최종 제출 여부는 학교 규정에 따라 판단하세요.
+      </p>
 
       <h2 className="mt-6 text-[15px] font-extrabold">교과별 결과</h2>
       <div className="narrow:overflow-x-auto">
@@ -147,7 +155,7 @@ function CoverPage({ reviews, now }: { reviews: Review[]; now: Date }) {
             {files.map((f) =>
               f.rs.map((r, i) => {
                 const n = counts(r);
-                const st = statusOf(r);
+                const { status, limited } = submissionSummary(r);
                 return (
                   <tr key={r.id} className="break-inside-avoid align-top">
                     {i === 0 && (
@@ -159,8 +167,9 @@ function CoverPage({ reviews, now }: { reviews: Review[]; now: Date }) {
                     <td className={`${td} text-center font-bold ${n.red ? 'text-sev-red' : 'text-ink-3'}`}>{n.red}</td>
                     <td className={`${td} text-center font-bold ${n.orange ? 'text-sev-orange' : 'text-ink-3'}`}>{n.orange}</td>
                     <td className={`${td} text-center ${n.gray ? 'font-bold text-ink-2' : 'text-ink-3'}`}>{n.gray}</td>
-                    <td className={`${td} font-bold ${st === 'fix' ? 'text-sev-red' : st === 'guide' ? 'text-sev-orange' : st === 'pass' ? 'text-brand-green' : 'text-ink-2'}`}>
-                      {st === 'check' ? `확인 ${n.gray}건` : STATUS_LABEL[st]}
+                    <td className={`${td} font-bold ${status === 'fix' ? 'text-sev-red' : status === 'clear' ? 'text-brand-green' : 'text-ink-2'}`}>
+                      {READINESS[status]}
+                      {limited && <div className="text-[#7a5d00]">점검 제한</div>}
                     </td>
                   </tr>
                 );
@@ -261,6 +270,9 @@ function CalendarPage({ sc, min }: { sc: SchoolCalendar; min: number }) {
 
 function ReportPage({ r, now, breakBefore }: { r: Review; now: Date; breakBefore: boolean }) {
   const fixed = resolvedCards(r);
+  const summary = submissionSummary(r);
+  const o = r.overrides;
+  const specified = o && [o.year && `${o.year}학년도`, o.semester && `${o.semester}학기`, o.grade && `${o.grade}학년`, o.subject, o.region, o.curriculum && curriculumLabel(o.curriculum)].filter(Boolean).join(' · ');
   const coverage = reviewCoverage(r);
   const cards = [...r.result.cards].sort((a, b) => ORDER.indexOf(a.severity) - ORDER.indexOf(b.severity));
   const c = r.ex.context;
@@ -282,17 +294,18 @@ function ReportPage({ r, now, breakBefore }: { r: Review; now: Date; breakBefore
       <table className="mt-4 w-full border-collapse text-[12.5px]">
         <tbody>
           <Row k="문서" v={r.source.name} />
+          {specified && <Row k="직접 지정" v={specified} />}
           <Row k="교과 · 학년" v={`${c?.subject ?? '—'} · ${c?.grades.length ? `${c.grades.join('·')}학년` : '—'}${c?.year ? ` · ${c.year}학년도` : ''}${c?.semester ? ` ${c.semester}학기` : ''}`} />
           <Row
             k="적용 교육과정"
-            v={outside ? '중학교 교육과정 미적용' : c?.curriculum === 'mixed' ? '학년별 2015·2022 개정 혼재' : c?.curriculum ? `${curriculumLabel(c.curriculum)} (${c.curriculumBasis === 'year-grade' ? '학년도·학년으로 판단' : '문서의 성취기준 문장으로 판단'})` : '—'}
+            v={outside ? '중학교 교육과정 미적용' : c?.curriculum === 'mixed' ? '학년별 2015·2022 개정 혼재' : c?.curriculum ? `${curriculumLabel(c.curriculum)} (${c.curriculumBasis === 'manual' ? '직접 지정' : c.curriculumBasis === 'year-grade' ? '학년도·학년으로 판단' : '문서의 성취기준 문장으로 판단'})` : '—'}
           />
           <Row k="점검 기준" v={appliedBasis(r).join(' · ')} />
         </tbody>
       </table>
       {coverage !== 'full' && (
         <p className="mt-3 rounded-md bg-[#f4f1e8] px-3 py-2 text-[12.5px] text-ink">
-          {coverageText(r)}
+          <b className="text-[#7a5d00]">점검 제한 · </b>{coverageText(r)}
         </p>
       )}
 
@@ -308,6 +321,22 @@ function ReportPage({ r, now, breakBefore }: { r: Review; now: Date; breakBefore
           <div className="text-[20px] font-extrabold">{fixed.length}</div>
         </div>
       </div>
+
+      <section className="mt-4 break-inside-avoid rounded-lg border border-line px-3 py-2 text-[12px]">
+        <h2 className="font-extrabold text-brand-navy">제출 전 점검 · {READINESS[summary.status]}</h2>
+        <div className="mt-1 grid grid-cols-3 gap-x-3 gap-y-1 narrow:grid-cols-2 print:grid-cols-3">
+          {summary.items.map(({ label, state }) => (
+            <div key={label} className="flex flex-wrap justify-between gap-x-2 border-b border-line-2 py-0.5">
+              {label}
+              <b className={state === 'clear' ? 'text-brand-green' : state === 'fix' ? 'text-sev-red' : 'text-ink-2'}>
+                {{ clear: '대조 완료', fix: '수정 필요', check: '확인 필요', unknown: '미확인', exempt: '해당 없음' }[state]}
+              </b>
+            </div>
+          ))}
+        </div>
+        <p className="mt-1 text-ink-2">{summary.next}</p>
+        <p className="text-ink-3">대조 결과는 읽어 낸 항목에 한정됩니다.{r.result.passed.length > 0 && ' 실제 대조 범위는 아래 점검 기록을 확인하세요.'}</p>
+      </section>
 
       <h2 className="mt-6 text-[15px] font-extrabold">{coverage === 'none' && !cards.length ? '점검 불가' : `지적 사항 ${cards.length}건`}</h2>
       {cards.length === 0 ? (
